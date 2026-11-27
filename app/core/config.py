@@ -157,6 +157,22 @@ class Settings(BaseSettings):
     # Logging
     LOG_LEVEL: str = "INFO"
 
+    # Development / Testing Initial Seed Accounts (never active in production)
+    SEED_COORDINATOR_NAME: str = "Muhammad Rafli Pratama"
+    SEED_COORDINATOR_EMAIL: Optional[str] = None
+    SEED_COORDINATOR_NIM: str = "C100230042"
+    SEED_COORDINATOR_PASSWORD: Optional[str] = None
+
+    SEED_MEMBER_NAME: str = "Nadia Rahmawati"
+    SEED_MEMBER_EMAIL: Optional[str] = None
+    SEED_MEMBER_NIM: str = "A510230089"
+    SEED_MEMBER_PASSWORD: Optional[str] = None
+
+    SEED_STUDENT_NAME: str = "Dimas Pratama"
+    SEED_STUDENT_EMAIL: Optional[str] = None
+    SEED_STUDENT_NIM: str = "L200230118"
+    SEED_STUDENT_PASSWORD: Optional[str] = None
+
 
 @lru_cache()
 def get_settings() -> Settings:
