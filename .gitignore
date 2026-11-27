@@ -1,0 +1,90 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Environment variables & secrets (CRITICAL)
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+# Pastikan .env.example tetap terlacak
+!.env.example
+
+# Database files (local sqlite / backups)
+*.sqlite3
+*.db
+*.sql
+*.dump
+
+# Machine Learning Artifacts & Datasets
+*.joblib
+*.pkl
+
+data/
+datasets/
+*.csv
+*.xlsx
+# Catatan: Jika ada model awal yang ingin dilacak di Git, uncomment baris di bawah:
+# !models/linear_svm_model.joblib
+
+# User uploads & Static dynamic files (Pengaduan & Aspirasi attachments)
+uploads/
+storage/
+media/
+static/uploads/
+
+# Logging
+*.log
+logs/
+
+# Unit test / coverage reports
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# Editor / IDE directories
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# Operating System files
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/

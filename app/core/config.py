@@ -1,0 +1,157 @@
+from functools import lru_cache
+from pathlib import Path
+from typing import List, Optional, Union
+
+from pydantic import AliasChoices, Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Root directory of the project
+ROOT_DIR = Path(__file__).resolve().parent.parent.parent
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables (.env).
+    Configured specifically for Sistem Manajemen Aspirasi Mahasiswa DPM UMS.
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=ROOT_DIR / ".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # General & Organization Identity
+    PROJECT_NAME: str = "Sistem Manajemen Aspirasi Mahasiswa DPM UMS"
+    ORG_NAME: str = "Dewan Perwakilan Mahasiswa UMS - Komisi I Advokasi dan Pengawasan"
+    APP_ENV: str = "development"
+    DEBUG: bool = True
+    APP_HOST: str = "127.0.0.1"
+    APP_PORT: int = 8000
+
+    # API Documentation URLs
+    API_V1_STR: str = "/api/v1"
+    DOCS_URL: str = "/docs"
+    REDOCS_URL: str = "/redoc"
+    OPENAPI_URL: str = "/openapi.json"
+
+    # Database Configuration (MySQL Asynchronous with asyncmy)
+    DB_HOST: str = "localhost"
+    DB_PORT: int = 3306
+    DB_USER: str = "root"
+    DB_PASSWORD: str = ""
+    DB_NAME: str = "db_pengaduan_aspirasi"
+    DATABASE_URL: Optional[str] = None
+    DATABASE_ECHO: bool = False
+
+    @staticmethod
+    def _ensure_charset(url: str) -> str:
+        """Append charset=utf8mb4 query parameter if missing."""
+        if "charset=" in url:
+            return url
+        separator = "&" if "?" in url else "?"
+        return f"{url}{separator}charset=utf8mb4"
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def assemble_database_url(cls, v: Optional[str], info) -> str:
+        """Assemble asynchronous DATABASE_URL from components if not explicitly provided,
+        and normalize dialects to mysql+asyncmy://.
+        """
+        if isinstance(v, str) and v.strip():
+            url = v.strip()
+            if url.startswith("mysql://"):
+                url = url.replace("mysql://", "mysql+asyncmy://", 1)
+            elif url.startswith("mysql+pymysql://"):
+                url = url.replace("mysql+pymysql://", "mysql+asyncmy://", 1)
+            return cls._ensure_charset(url)
+
+        data = info.data
+        user = data.get("DB_USER", "root")
+        password = data.get("DB_PASSWORD", "")
+        host = data.get("DB_HOST", "localhost")
+        port = data.get("DB_PORT", 3306)
+        name = data.get("DB_NAME", "db_pengaduan_aspirasi")
+        return f"mysql+asyncmy://{user}:{password}@{host}:{port}/{name}?charset=utf8mb4"
+
+    @property
+    def sync_database_url(self) -> str:
+        """Returns synchronous PyMySQL URL specifically for sync operations like Alembic."""
+        if self.DATABASE_URL:
+            url = self.DATABASE_URL
+            if url.startswith("mysql+asyncmy://"):
+                url = url.replace("mysql+asyncmy://", "mysql+pymysql://", 1)
+            elif url.startswith("mysql://"):
+                url = url.replace("mysql://", "mysql+pymysql://", 1)
+            return self._ensure_charset(url)
+        return f"mysql+pymysql://{self.DB_USER}:{self.DB_PASSWORD}@{self.DB_HOST}:{self.DB_PORT}/{self.DB_NAME}?charset=utf8mb4"
+
+    # JWT / Security Settings
+    SECRET_KEY: str = Field(
+        default="super-secret-key-change-in-production",
+        validation_alias=AliasChoices("SECRET_KEY", "JWT_SECRET_KEY"),
+    )
+    ALGORITHM: str = Field(
+        default="HS256",
+        validation_alias=AliasChoices("ALGORITHM", "JWT_ALGORITHM"),
+    )
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(
+        default=60,
+        validation_alias=AliasChoices("ACCESS_TOKEN_EXPIRE_MINUTES", "JWT_ACCESS_TOKEN_EXPIRE_MINUTES"),
+    )
+
+    # Machine Learning / NLP Pipeline Models (Linear SVM + TF-IDF)
+    # Rekomendasi klasifikasi: Kategori, Prioritas, dan Unit Tujuan
+    TFIDF_PATH: str = "models/tfidf_vectorizer.joblib"
+    MODEL_CATEGORY_PATH: str = "models/svm_kategori.joblib"
+    MODEL_PRIORITY_PATH: str = "models/svm_prioritas.joblib"
+    MODEL_TARGET_UNIT_PATH: str = "models/svm_unit_tujuan.joblib"
+
+    # File Storage & Attachments (Lampiran Pengaduan & Bukti Tindak Lanjut)
+    UPLOAD_DIR: Path = ROOT_DIR / "uploads"
+    MAX_UPLOAD_SIZE_MB: int = 5
+    ALLOWED_EXTENSIONS: Union[List[str], str] = ["jpg", "jpeg", "png", "webp", "pdf"]
+
+    @field_validator("ALLOWED_EXTENSIONS", mode="before")
+    @classmethod
+    def parse_allowed_extensions(cls, v: Union[List[str], str]) -> List[str]:
+        """Parse comma-separated extensions string to list."""
+        if isinstance(v, str):
+            return [ext.strip().lower().lstrip(".") for ext in v.split(",") if ext.strip()]
+        return [ext.lower().lstrip(".") for ext in v]
+
+    # CORS Settings
+    CORS_ORIGINS: Union[List[str], str] = ["*"]
+
+    @field_validator("CORS_ORIGINS", mode="before")
+    @classmethod
+    def parse_cors_origins(cls, v: Union[List[str], str]) -> List[str]:
+        """Parse comma-separated string to list."""
+        if isinstance(v, str):
+            return [i.strip() for i in v.split(",") if i.strip()]
+        return v
+
+    # Rate Limiting & Security
+    RATE_LIMIT: str = "60/minute"
+    LOGIN_ATTEMPT_LIMIT: int = 5
+    LOGIN_LOCKOUT_TIME: int = 15  # minutes
+
+    # Mail Settings (Optional)
+    MAIL_SERVER: str = "localhost"
+    MAIL_PORT: int = 587
+    MAIL_USERNAME: Optional[str] = None
+    MAIL_PASSWORD: Optional[str] = None
+    MAIL_FROM: str = "noreply@ums.ac.id"
+
+    # Logging
+    LOG_LEVEL: str = "INFO"
+
+
+@lru_cache()
+def get_settings() -> Settings:
+    """Return cached Settings instance."""
+    return Settings()
+
+
+# Global settings instance for convenient direct import
+settings: Settings = get_settings()
