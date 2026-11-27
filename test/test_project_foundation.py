@@ -54,7 +54,7 @@ def test_app_startup_routers_middlewares_and_no_auth_routes() -> None:
     registered_paths = set(application.openapi()["paths"].keys())
     assert "/health" in registered_paths
     assert "/api/v1/health" in registered_paths
-    assert "/api/v1/auth/login" not in registered_paths
+    assert "/api/v1/auth/login" in registered_paths
     assert "/api/v1/auth/logout" not in registered_paths
     assert "/api/v1/auth/me" not in registered_paths
 

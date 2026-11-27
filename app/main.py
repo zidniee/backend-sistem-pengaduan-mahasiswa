@@ -16,6 +16,7 @@ from app.core.logging import get_logger, request_id_ctx, setup_logging, user_id_
 from app.core.rate_limiter import RateLimitMiddleware, extract_client_ip
 from app.core.security import validate_security_config
 from app.models.session import engine
+from app.modules.auth import auth_router
 
 logger = get_logger(__name__)
 
@@ -111,6 +112,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 def _build_api_v1_router() -> APIRouter:
     api_router = APIRouter(prefix=settings.API_V1_STR)
     api_router.include_router(v1_health_router)
+    api_router.include_router(auth_router)
     return api_router
 
 
