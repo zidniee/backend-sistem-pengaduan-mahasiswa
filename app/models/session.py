@@ -4,7 +4,9 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+
 from app.core.config import settings
+from app.models.base import register_mysql_utc_listener
 
 # Create asynchronous database engine for MySQL using asyncmy driver
 engine: AsyncEngine = create_async_engine(
@@ -15,6 +17,8 @@ engine: AsyncEngine = create_async_engine(
     pool_recycle=3600,
     echo=settings.DATABASE_ECHO,
 )
+
+register_mysql_utc_listener(engine.sync_engine)
 
 # Async session factory
 AsyncSessionLocal: async_sessionmaker[AsyncSession] = async_sessionmaker(

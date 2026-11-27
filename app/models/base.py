@@ -1,7 +1,37 @@
+import enum
 from datetime import datetime
-from typing import Any, Dict
-from sqlalchemy import DateTime, func
+from typing import Any, Dict, Optional
+
+import sqlalchemy as sa
+from sqlalchemy import DateTime, Engine, event, func
+
+MYSQL_TABLE_OPTS: Dict[str, str] = {
+    "mysql_engine": "InnoDB",
+    "mysql_charset": "utf8mb4",
+    "mysql_collate": "utf8mb4_unicode_ci",
+}
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def mysql_enum(enum_cls: type[enum.Enum], **kwargs: Any) -> sa.Enum:
+    """Create a SQLAlchemy Enum column bound to Python Enum `.value` strings."""
+    return sa.Enum(
+        enum_cls,
+        values_callable=lambda obj: [member.value for member in obj],
+        **kwargs,
+    )
+
+
+def register_mysql_utc_listener(sync_engine: Engine) -> None:
+    """Enforce UTC (+00:00) session timezone on every new MySQL DBAPI connection."""
+
+    @event.listens_for(sync_engine, "connect")
+    def _set_mysql_utc_timezone(dbapi_connection: Any, _connection_record: Any) -> None:
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("SET time_zone = '+00:00'")
+        finally:
+            cursor.close()
 
 
 class Base(DeclarativeBase):
@@ -16,16 +46,17 @@ class Base(DeclarativeBase):
 
     def __repr__(self) -> str:
         """Informative string representation for logging and debugging."""
+        sensitive_suffixes = ("password", "kata_sandi")
         attrs = ", ".join(
             f"{c.name}={getattr(self, c.name)!r}"
             for c in self.__table__.columns
-            if not c.name.lower().endswith("password")
+            if not c.name.lower().endswith(sensitive_suffixes)
         )
         return f"<{self.__class__.__name__}({attrs})>"
 
 
 class TimestampMixin:
-    """Mixin for models requiring created_at and updated_at audit timestamps."""
+    """Mixin for models requiring created_at and updated_at UTC audit timestamps."""
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -37,4 +68,14 @@ class TimestampMixin:
         server_default=func.now(),
         onupdate=func.now(),
         nullable=False,
+    )
+
+
+class SoftDeleteMixin:
+    """Mixin for models supporting non-destructive soft delete via deleted_at."""
+
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        default=None,
     )
