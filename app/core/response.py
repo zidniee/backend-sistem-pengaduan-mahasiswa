@@ -1,5 +1,5 @@
 import math
-from typing import Any, Generic, List, Optional, TypeVar
+from typing import Any, Dict, Generic, List, Optional, TypeVar
 from fastapi import status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -36,11 +36,10 @@ class PaginatedResponse(BaseModel, Generic[T]):
 
 
 class ApiErrorResponse(BaseModel):
-    """Standard error API response schema for FastAPI endpoints."""
-    success: bool = Field(False, description="Indicates request failure status")
-    status_code: int = Field(status.HTTP_400_BAD_REQUEST, description="HTTP status code")
-    message: str = Field("An error occurred", description="Error message description")
-    errors: Optional[Any] = Field(None, description="Detailed validation or business errors")
+    """Standard error API response schema aligned with requirement_api.md."""
+    error: str = Field(..., description="Human-readable error message")
+    code: str = Field(..., description="Machine-readable error code")
+    details: Optional[Any] = Field(None, description="Optional structured validation or context details")
 
 
 # ---------------------------------------------------------------------------
@@ -93,15 +92,16 @@ def paginated_response(
 
 
 def error_response(
-    message: str = "An error occurred",
+    message: str = "Terjadi kesalahan pada permintaan.",
+    code: str = "BAD_REQUEST",
     status_code: int = status.HTTP_400_BAD_REQUEST,
-    errors: Optional[Any] = None,
+    details: Optional[Any] = None,
+    headers: Optional[Dict[str, str]] = None,
 ) -> JSONResponse:
-    """Build a standard JSONResponse for error operations."""
+    """Build a standard JSONResponse for error operations matching requirement_api.md."""
     payload = {
-        "success": False,
-        "status_code": status_code,
-        "message": message,
-        "errors": errors,
+        "error": message,
+        "code": code,
+        "details": details,
     }
-    return JSONResponse(status_code=status_code, content=payload)
+    return JSONResponse(status_code=status_code, content=payload, headers=headers)

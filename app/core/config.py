@@ -121,7 +121,10 @@ class Settings(BaseSettings):
         return [ext.lower().lstrip(".") for ext in v]
 
     # CORS Settings
-    CORS_ORIGINS: Union[List[str], str] = ["*"]
+    CORS_ORIGINS: Union[List[str], str] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
@@ -132,9 +135,17 @@ class Settings(BaseSettings):
         return v
 
     # Rate Limiting & Security
+    RATE_LIMIT_ENABLED: bool = True
     RATE_LIMIT: str = "60/minute"
+    RATE_LIMIT_LOGIN: str = "5/minute"
+    RATE_LIMIT_PUBLIC_SUBMIT: str = "5/15minute"
+    RATE_LIMIT_PUBLIC_TRACK: str = "30/minute"
+    TRUSTED_PROXY_HEADERS: bool = False
     LOGIN_ATTEMPT_LIMIT: int = 5
     LOGIN_LOCKOUT_TIME: int = 15  # minutes
+
+    # Health Check
+    HEALTHCHECK_DB_TIMEOUT_SECONDS: float = 3.0
 
     # Mail Settings (Optional)
     MAIL_SERVER: str = "localhost"
