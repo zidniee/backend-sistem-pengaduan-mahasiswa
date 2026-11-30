@@ -29,11 +29,15 @@ EXPECTED_TABLES = {
     "rekomendasi_isu",
     "riwayat_ekspor",
     "agenda_parlemen",
+    "sesi_pengguna",
+    "roles",
+    "permissions",
+    "role_permissions",
 }
 
 
 def test_orm_metadata_contains_all_expected_tables() -> None:
-    """Ensure all 15 tables defined in requirement_api.md are registered."""
+    """Ensure all 19 expected tables (15 core + sesi_pengguna + 3 RBAC) are registered."""
     assert set(Base.metadata.tables.keys()) == EXPECTED_TABLES
 
 

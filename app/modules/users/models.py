@@ -16,7 +16,9 @@ from app.models.base import (
 if TYPE_CHECKING:
     from app.modules.advocacy.models import Audiensi, RekomendasiIsu, RiwayatEkspor
     from app.modules.aspirations.models import Aspirasi
+    from app.modules.auth.models import SesiPengguna
     from app.modules.classification.models import RiwayatValidasiKlasifikasi
+    from app.modules.rbac.models import Role
     from app.modules.workflow.models import RiwayatPenugasan, RiwayatStatus
 
 
@@ -110,6 +112,17 @@ class Pengguna(Base, TimestampMixin, SoftDeleteMixin):
     riwayat_ekspor: Mapped[List["RiwayatEkspor"]] = relationship(
         "RiwayatEkspor",
         back_populates="pengguna",
+    )
+    sesi_list: Mapped[List["SesiPengguna"]] = relationship(
+        "SesiPengguna",
+        back_populates="pengguna",
+        cascade="all, delete-orphan",
+    )
+    rbac_role: Mapped[Optional["Role"]] = relationship(
+        "Role",
+        primaryjoin="foreign(Pengguna.peran) == remote(Role.kode)",
+        viewonly=True,
+        uselist=False,
     )
 
 

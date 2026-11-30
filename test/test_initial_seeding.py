@@ -10,7 +10,10 @@ from app.models import (
     Kategori,
     Pengguna,
     PeranPengguna,
+    Permission,
     ProfilPengurus,
+    Role,
+    RolePermission,
     engine,
 )
 from app.models.seed import (
@@ -19,6 +22,12 @@ from app.models.seed import (
     SeedEnvironmentError,
     ensure_seed_allowed,
     run_initial_seed,
+)
+from app.modules.rbac import (
+    DEFAULT_ROLE_PERMISSION_MATRIX,
+    PERMISSION_DEFINITIONS,
+    ROLE_DEFINITIONS,
+    PermissionCode,
 )
 
 
@@ -108,6 +117,18 @@ def test_initial_seed_argon2id_categories_idempotency_and_preservation(
                 assert profile_user_ids == {coord.id, member.id}
                 assert student.id not in profile_user_ids
 
+                # RBAC roles, permissions & default role-permissions seeded cleanly (no user.manage grant)
+                rbac_roles = (await session.execute(select(Role))).scalars().all()
+                rbac_perms = (await session.execute(select(Permission))).scalars().all()
+                rbac_links = (await session.execute(select(RolePermission))).scalars().all()
+                assert {r.kode for r in rbac_roles} == {r.kode for r in ROLE_DEFINITIONS}
+                assert {p.kode for p in rbac_perms} == {p.kode for p in PERMISSION_DEFINITIONS}
+                expected_link_count = sum(len(v) for v in DEFAULT_ROLE_PERMISSION_MATRIX.values())
+                assert len(rbac_links) == expected_link_count
+
+                user_manage_perm = next(p for p in rbac_perms if p.kode == PermissionCode.USER_MANAGE.value)
+                assert not any(link.permission_id == user_manage_perm.id for link in rbac_links)
+
             # 2. Second run must be completely idempotent (zero creates, zero hash changes)
             second_result = await run_initial_seed()
             assert second_result.categories_created == 0
@@ -116,6 +137,12 @@ def test_initial_seed_argon2id_categories_idempotency_and_preservation(
             assert second_result.users_skipped == 3
             assert second_result.profiles_created == 0
             assert second_result.profiles_skipped == 2
+            assert second_result.roles_created == 0
+            assert second_result.roles_skipped == len(ROLE_DEFINITIONS)
+            assert second_result.permissions_created == 0
+            assert second_result.permissions_skipped == len(PERMISSION_DEFINITIONS)
+            assert second_result.role_permissions_created == 0
+            assert second_result.role_permissions_skipped == expected_link_count
 
             async with AsyncSessionLocal() as session:
                 coord_after = (

@@ -55,8 +55,8 @@ def test_app_startup_routers_middlewares_and_no_auth_routes() -> None:
     assert "/health" in registered_paths
     assert "/api/v1/health" in registered_paths
     assert "/api/v1/auth/login" in registered_paths
-    assert "/api/v1/auth/logout" not in registered_paths
-    assert "/api/v1/auth/me" not in registered_paths
+    assert "/api/v1/auth/logout" in registered_paths
+    assert "/api/v1/auth/me" in registered_paths
 
     with TestClient(application) as client:
         preflight = client.options(

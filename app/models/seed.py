@@ -13,6 +13,12 @@ from app.core.logging import get_logger, setup_logging
 from app.core.security import hash_password
 import app.models.session as db_session
 from app.modules.aspirations.models import Kategori
+from app.modules.rbac.models import Permission, Role, RolePermission
+from app.modules.rbac.policies import (
+    DEFAULT_ROLE_PERMISSION_MATRIX,
+    PERMISSION_DEFINITIONS,
+    ROLE_DEFINITIONS,
+)
 from app.modules.users.models import (
     KetersediaanPengurus,
     Pengguna,
@@ -79,6 +85,12 @@ class SeedResult:
     users_skipped: int
     profiles_created: int
     profiles_skipped: int
+    roles_created: int = 0
+    roles_skipped: int = 0
+    permissions_created: int = 0
+    permissions_skipped: int = 0
+    role_permissions_created: int = 0
+    role_permissions_skipped: int = 0
 
 
 # Canonical 6 categories aligned with frontend SYSTEM_CATEGORIES & chartPalette
@@ -311,11 +323,102 @@ async def seed_test_users(
     return users_created, users_skipped, profiles_created, profiles_skipped
 
 
+async def seed_rbac_policies(
+    session: AsyncSession,
+) -> tuple[int, int, int, int, int, int]:
+    """Idempotently ensure master RBAC roles, permissions, and default mappings exist."""
+    existing_roles = {
+        r.kode.lower(): r
+        for r in (await session.execute(select(Role))).scalars().all()
+    }
+    roles_created = 0
+    roles_skipped = 0
+    for role_def in ROLE_DEFINITIONS:
+        if role_def.kode in existing_roles:
+            roles_skipped += 1
+            continue
+        role_row = Role(
+            kode=role_def.kode,
+            nama=role_def.nama,
+            deskripsi=role_def.deskripsi,
+            is_active=role_def.is_active,
+        )
+        session.add(role_row)
+        existing_roles[role_def.kode] = role_row
+        roles_created += 1
+
+    existing_perms = {
+        p.kode.lower(): p
+        for p in (await session.execute(select(Permission))).scalars().all()
+    }
+    perms_created = 0
+    perms_skipped = 0
+    for perm_def in PERMISSION_DEFINITIONS:
+        if perm_def.kode in existing_perms:
+            perms_skipped += 1
+            continue
+        perm_row = Permission(
+            kode=perm_def.kode,
+            nama=perm_def.nama,
+            modul=perm_def.modul,
+            deskripsi=perm_def.deskripsi,
+            is_active=perm_def.is_active,
+        )
+        session.add(perm_row)
+        existing_perms[perm_def.kode] = perm_row
+        perms_created += 1
+
+    await session.flush()
+
+    existing_pairs = {
+        (row[0], row[1])
+        for row in (
+            await session.execute(
+                select(RolePermission.role_id, RolePermission.permission_id)
+            )
+        ).all()
+    }
+    mappings_created = 0
+    mappings_skipped = 0
+    for role_kode, perm_codes in DEFAULT_ROLE_PERMISSION_MATRIX.items():
+        role_row = existing_roles.get(role_kode)
+        if role_row is None:
+            continue
+        for perm_code in perm_codes:
+            perm_row = existing_perms.get(perm_code.value)
+            if perm_row is None:
+                continue
+            pair = (role_row.id, perm_row.id)
+            if pair in existing_pairs:
+                mappings_skipped += 1
+                continue
+            session.add(RolePermission(role_id=role_row.id, permission_id=perm_row.id))
+            existing_pairs.add(pair)
+            mappings_created += 1
+
+    return (
+        roles_created,
+        roles_skipped,
+        perms_created,
+        perms_skipped,
+        mappings_created,
+        mappings_skipped,
+    )
+
+
 async def _execute_seed(
     session: AsyncSession,
     user_specs: Sequence[TestUserSeedSpec],
     categories: Sequence[CategorySeedSpec],
 ) -> SeedResult:
+    (
+        roles_created,
+        roles_skipped,
+        perms_created,
+        perms_skipped,
+        rp_created,
+        rp_skipped,
+    ) = await seed_rbac_policies(session)
     cat_created, cat_skipped = await seed_categories(session, categories=categories)
     users_created, users_skipped, profiles_created, profiles_skipped = await seed_test_users(
         session,
@@ -328,6 +431,12 @@ async def _execute_seed(
         users_skipped=users_skipped,
         profiles_created=profiles_created,
         profiles_skipped=profiles_skipped,
+        roles_created=roles_created,
+        roles_skipped=roles_skipped,
+        permissions_created=perms_created,
+        permissions_skipped=perms_skipped,
+        role_permissions_created=rp_created,
+        role_permissions_skipped=rp_skipped,
     )
 
 

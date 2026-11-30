@@ -41,3 +41,19 @@ class UserRepository:
             if row.email.lower() == normalized:
                 return row
         return None
+
+    @staticmethod
+    async def get_by_id_with_profile(
+        session: AsyncSession,
+        user_id: int,
+    ) -> Optional[Pengguna]:
+        """Fetch a non-deleted user by primary key with optional staff profile."""
+        stmt = (
+            select(Pengguna)
+            .options(selectinload(Pengguna.profil_pengurus))
+            .where(
+                Pengguna.id == user_id,
+                Pengguna.deleted_at.is_(None),
+            )
+        )
+        return (await session.execute(stmt)).scalar_one_or_none()

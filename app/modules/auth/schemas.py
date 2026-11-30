@@ -23,7 +23,7 @@ class LoginRequest(BaseModel):
     remember_me: bool = Field(
         default=False,
         validation_alias=AliasChoices("rememberMe", "remember_me"),
-        description="Pertahankan sesi cookie di browser sesuai masa berlaku token",
+        description="Pertahankan sesi refresh cookie lebih lama di browser",
     )
 
     @field_validator("identifier")
@@ -43,7 +43,7 @@ class LoginRequest(BaseModel):
 
 
 class AuthUserResponse(BaseModel):
-    """Sanitized authenticated user profile returned in login responses."""
+    """Sanitized authenticated user profile safe for client consumption."""
 
     id: int
     nama: str
@@ -59,10 +59,20 @@ class AuthUserResponse(BaseModel):
 
 
 class LoginResponse(BaseModel):
-    """Response payload containing issued JWT access token and sanitized user info."""
+    """Cookie-based login response without exposing tokens in JSON body."""
 
-    access_token: str
-    token_type: str = "bearer"
-    expires_in: int
     user: AuthUserResponse
     message: str = "Login berhasil."
+
+
+class CurrentUserResponse(BaseModel):
+    """Response schema for GET /api/v1/auth/me."""
+
+    user: AuthUserResponse
+
+
+class LogoutResponse(BaseModel):
+    """Response schema for POST /api/v1/auth/logout."""
+
+    ok: bool = True
+    message: str = "Sesi berhasil diakhiri."

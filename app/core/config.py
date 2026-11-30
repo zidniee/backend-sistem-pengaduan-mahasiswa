@@ -1,6 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
-from typing import List, Optional, Union
+from typing import List, Literal, Optional, Union
 
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -99,6 +99,61 @@ class Settings(BaseSettings):
         default=60,
         validation_alias=AliasChoices("ACCESS_TOKEN_EXPIRE_MINUTES", "JWT_ACCESS_TOKEN_EXPIRE_MINUTES"),
     )
+
+    # Cookie, Session & CSRF Settings (HttpOnly Cookie Authentication)
+    ACCESS_COOKIE_NAME: str = "dpm_ums_session"
+    REFRESH_COOKIE_NAME: str = "dpm_ums_refresh"
+    CSRF_COOKIE_NAME: str = "dpm_ums_csrf"
+    CSRF_HEADER_NAME: str = "X-CSRF-Token"
+    COOKIE_DOMAIN: Optional[str] = None
+    ACCESS_COOKIE_PATH: str = "/"
+    REFRESH_COOKIE_PATH: str = "/api/v1/auth"
+    CSRF_COOKIE_PATH: str = "/"
+    COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "lax"
+    COOKIE_SECURE: Optional[bool] = None
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    REMEMBER_REFRESH_TOKEN_EXPIRE_DAYS: int = 14
+
+    @field_validator("COOKIE_DOMAIN", mode="before")
+    @classmethod
+    def normalize_cookie_domain(cls, v: Optional[str]) -> Optional[str]:
+        if isinstance(v, str):
+            cleaned = v.strip()
+            return cleaned or None
+        return v
+
+    @field_validator("COOKIE_SAMESITE", mode="before")
+    @classmethod
+    def normalize_cookie_samesite(cls, v: str) -> str:
+        cleaned = (v or "lax").strip().lower()
+        if cleaned not in {"lax", "strict", "none"}:
+            raise ValueError("COOKIE_SAMESITE harus bernilai 'lax', 'strict', atau 'none'.")
+        return cleaned
+
+    @field_validator("COOKIE_SECURE", mode="before")
+    @classmethod
+    def parse_optional_cookie_secure(cls, v: Union[bool, str, None]) -> Optional[bool]:
+        if v is None or isinstance(v, bool):
+            return v
+        if isinstance(v, str):
+            cleaned = v.strip().lower()
+            if not cleaned:
+                return None
+            if cleaned in {"1", "true", "yes", "on"}:
+                return True
+            if cleaned in {"0", "false", "no", "off"}:
+                return False
+        raise ValueError("COOKIE_SECURE harus berupa boolean atau kosong.")
+
+    def resolve_cookie_security(self, request_is_https: bool = False) -> tuple[bool, Literal["lax", "strict", "none"]]:
+        """Resolve effective Secure and SameSite cookie flags consistently."""
+        samesite: Literal["lax", "strict", "none"] = self.COOKIE_SAMESITE
+        is_prod = self.APP_ENV.strip().lower() == "production"
+        if samesite == "none" or is_prod or request_is_https:
+            return True, samesite
+        if self.COOKIE_SECURE is not None:
+            return self.COOKIE_SECURE, samesite
+        return False, samesite
 
     # Machine Learning / NLP Pipeline Models (Linear SVM + TF-IDF)
     # Rekomendasi klasifikasi: Kategori, Prioritas, dan Unit Tujuan

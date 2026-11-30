@@ -32,6 +32,7 @@ from app.modules.aspirations.models import (
     TipeLampiran,
     UrgensiAspirasi,
 )
+from app.modules.auth.models import SesiPengguna
 from app.modules.classification.models import (
     KeputusanValidasiML,
     PrediksiML,
@@ -40,6 +41,7 @@ from app.modules.classification.models import (
     StatusValidasiML,
     SumberModeML,
 )
+from app.modules.rbac.models import Permission, Role, RolePermission
 from app.modules.users.models import (
     KetersediaanPengurus,
     Pengguna,
@@ -91,4 +93,8 @@ __all__ = [
     "RekomendasiIsu",
     "RiwayatEkspor",
     "AgendaParlemen",
+    "SesiPengguna",
+    "Role",
+    "Permission",
+    "RolePermission",
 ]
