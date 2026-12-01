@@ -1,0 +1,680 @@
+# Official Backend API Contract
+## Sistem Manajemen Aspirasi Mahasiswa DPM UMS
+
+| Properti Dokumen | Nilai |
+| :--- | :--- |
+| **Versi Dokumen** | `1.1` |
+| **Tanggal** | `2026-12-01` |
+| **Versi OpenAPI Backend** | `3.1.0` (`info.version: 1.0.0`, `10` path unik, `12` operasi aktif) |
+| **Status Dokumen** | Resmi — Baseline Phase 1.1 (Berdasarkan OpenAPI & Source Code Aktual `Foundation`–`AUTH-07`) |
+| **Dokumen Terkait** | [PRD](./PRD.md) · [Arsitektur Teknis](./architecture.md) · [Blueprint Historis Awal](../requirement_api.md) |
+
+> [!IMPORTANT]
+> **Aturan Kejujuran Kontrak API:**
+> - **Bagian A (`[Implemented]`)** hanya mendokumentasikan **12 endpoint aktif** pada `app/main.py` yang benar-benar terdaftar di OpenAPI `3.1.0`.
+> - **Bagian B (`[Frontend Prototype]`)** mendokumentasikan route Next.js (`/api/v1/auth/*` BFF, legacy `/api/auth/*`, `/api/public/*`, `/api/dashboard/*`) sebagai integrasi/prototipe frontend, **bukan** endpoint FastAPI.
+> - **Bagian C (`[Planned]`)** mendokumentasikan rancangan endpoint target untuk modul yang belum aktif. Endpoint pada Bagian C **belum tersedia** di FastAPI maupun OpenAPI.
+> - **`Needs Verification`** menandai perilaku/skenario uji runtime yang belum tercakup test otomatis atau tidak dijalankan selama fase dokumentasi.
+> - Seluruh contoh payload, ID, email, NIM, dan nilai waktu pada dokumen ini merupakan **`[Contoh Data Fiktif]`** dan bukan rahasia/kredensial nyata.
+
+---
+
+## 1. Konvensi API
+
+### 1.1 Base URL dan Versioning
+- **Direct FastAPI Backend (Lokal):** `http://127.0.0.1:8000` atau `http://localhost:8000`
+- **Same-Origin Frontend BFF Proxy (Opsional untuk Auth):** `http://localhost:3000` (meneruskan `/api/v1/auth/*` ke `INTERNAL_API_BASE_URL`)
+- **Prefix API Resmi:** `/api/v1` (pengecualian: `GET /health` di root untuk probe infrastruktur)
+- **OpenAPI / Swagger (Hanya saat `DEBUG=True`):** `/docs`, `/redoc`, `/openapi.json`
+
+### 1.2 Metode HTTP, CORS Preflight, Content-Type, dan Format Waktu
+- **HTTP Methods Endpoint Aktif (OpenAPI `3.1.0`):** `GET`, `POST`, `PUT`, `PATCH` (pada `12` operasi aktif; belum ada operasi aktif dengan metode `DELETE`).
+- **CORS Preflight (`OPTIONS`):** Ditangani pada lapisan middleware oleh `CORSMiddleware` ([main.py](../app/main.py#L145-L158)) sebelum masuk ke routing endpoint dan dikecualikan dari `RateLimitMiddleware`, sehingga **`OPTIONS` bukan metode handler endpoint bisnis** (`allow_methods` pada konfigurasi CORS sendiri mencakup `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`).
+- **Content-Type:** `application/json` (UTF-8) untuk seluruh endpoint aktif saat ini. *(Endpoint target upload lampiran `[Planned]` akan memakai `multipart/form-data`.)*
+- **Format Tanggal & Waktu:** ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SSZ` atau `+00:00`, contoh: `2026-12-01T02:00:00Z`). Seluruh koneksi MySQL dan payload API memakai UTC; konversi ke WIB (`Asia/Jakarta`) dilakukan pada lapisan presentasi UI/ekspor.
+
+### 1.3 Autentikasi Berbasis Cookie & Perilaku Header `Authorization: Bearer`
+Backend menerima autentikasi **eksklusif melalui cookie `HttpOnly`**. Dependency `get_current_user()` ([dependencies.py](../app/modules/auth/dependencies.py#L12-L20)) hanya membaca `request.cookies.get(settings.ACCESS_COOKIE_NAME)` dan tidak pernah membaca header HTTP `Authorization`:
+
+| Skenario Pengiriman `Authorization: Bearer` | Perilaku Backend Aktual | Status Verifikasi |
+| :--- | :--- | :--- |
+| **Dikirim sendiri (tanpa cookie `dpm_ums_session`)** | `raw_access_token` bernilai `None` -> ditolak **`401 UNAUTHENTICATED`**. | Terverifikasi di source code & 3 file test (`test_auth_session.py`, `test_rbac_authorization.py`, `test_auth06_integration.py`). |
+| **Dikirim bersamaan dengan cookie `dpm_ums_session` yang valid** | Header `Authorization: Bearer` **diabaikan sepenuhnya** (tidak dipakai, tidak menimpa identitas cookie, dan tidak memicu `401`); autentikasi diproses murni dari cookie `dpm_ums_session` (nilai `Bearer ...` di log tetap disensor oleh `SensitiveDataFilter`). | Terverifikasi secara statis melalui audit source code `app/`; **belum ada test case otomatis di `test/` untuk kombinasi ini (`Needs Verification`)**. |
+
+| Nama Cookie (Default) | Path | `HttpOnly` | `SameSite` | `Secure` | TTL / Max-Age | Fungsi |
+| :--- | :--- | :---: | :---: | :---: | :--- | :--- |
+| `dpm_ums_session` | `/` | `true` | `lax` *(konfigurabel)* | `false` di dev HTTP; `true` di `production`/HTTPS/`SameSite=none` | `60` menit (`ACCESS_TOKEN_EXPIRE_MINUTES * 60`) atau sisa TTL sesi saat refresh | Menyimpan Access JWT (`HS256`: `sub`, `sid`, `role`, `iat`, `exp`, `jti`). |
+| `dpm_ums_refresh` | `/api/v1/auth` | `true` | `lax` | Sama dengan di atas | `7` hari (`rememberMe=false`) atau `14` hari (`rememberMe=true`); saat rotasi dibatasi sisa `sesi.expires_at` | Menyimpan token acak refresh (`48` byte URL-safe); di DB disimpan SHA-256 hash-nya. |
+| `dpm_ums_csrf` | `/` | `false` | `lax` | Sama dengan di atas | Mengikuti `refresh_max_age` | Token Double-Submit CSRF yang dibaca oleh frontend JS dan dikirim kembali di header `X-CSRF-Token`. |
+
+- **Proteksi CSRF (`X-CSRF-Token` + `Origin`/`Referer`):**
+  - Wajib pada mutasi cookie-authenticated (`/api/v1/auth/refresh`, `/api/v1/auth/logout` saat cookie auth ada, serta seluruh mutasi `/api/v1/users*`).
+  - Memeriksa kesamaan origin header `Origin` (atau fallback `Referer`) terhadap `CORS_ORIGINS ∪ {request_origin}`, serta membandingkan nilai cookie `dpm_ums_csrf` dengan header `X-CSRF-Token` secara *constant-time*.
+- **Header Rate Limit (Otomatis dari `RateLimitMiddleware` pada path non-exempt & error `429`):**
+  - `X-RateLimit-Limit`: Batas permintaan dalam jendela waktu.
+  - `X-RateLimit-Remaining`: Sisa kuota pada jendela aktif.
+  - `X-RateLimit-Reset`: Detik menuju reset kuota terlama.
+  - `Retry-After`: Detik tunggu minimum (muncul saat status `429`).
+- **Header Korelasi & Keamanan Standar (Seluruh Respons):**
+  - `X-Request-ID`: Mengembalikan header `X-Request-ID` klien bila memenuhi pola `^[A-Za-z0-9._-]{1,64}$`, atau menghasilkan UUID hex 32 karakter baru.
+  - `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`.
+
+---
+
+## 2. Response Contract
+
+### 2.1 Bentuk Success Response Aktual (`[Implemented]`)
+Sesuai implementasi aktual pada `app/modules/auth/schemas.py`, `app/modules/users/schemas.py`, dan `app/core/health.py`, seluruh **12 endpoint aktif** mengembalikan **payload domain langsung** tanpa wrapper generik:
+
+| Kelompok Endpoint | Bentuk JSON Sukses Aktual | Contoh Struktur |
+| :--- | :--- | :--- |
+| **Health (`/health`, `/api/v1/health`)** | Status readiness langsung | `{ "status": "healthy", "service": "...", "environment": "...", "timestamp": "...Z", "checks": { "database": { ... } } }` |
+| **Auth Login & Refresh** | User + pesan | `{ "user": AuthUserResponse, "message": "..." }` |
+| **Auth Me & User Detail** | User tunggal | `{ "user": AuthUserResponse \| ManagedUserResponse }` |
+| **Auth Logout** | Status boolean + pesan | `{ "ok": true, "message": "..." }` |
+| **User List (`GET /api/v1/users`)** | List terpaginasi | `{ "items": [ManagedUserResponse], "meta": PaginationMeta }` |
+| **User Mutasi (`POST`/`PATCH`/`PUT`)** | User termutasi + pesan | `{ "user": ManagedUserResponse, "message": "..." }` |
+
+> [!NOTE]
+> **Ketidaksinkronan Helper `app/core/response.py` (Dicatat dari Phase 0):**
+> File [response.py](../app/core/response.py) mendefinisikan `ApiResponse(success, status_code, message, data)`, `PaginatedResponse(..., data, meta)`, `success_response()`, dan `paginated_response()`. **Helper tersebut tidak digunakan oleh 12 endpoint aktif saat ini** (hanya `PaginationMeta` dan `error_response()` yang dipakai aktif). Selama Phase 1, kontrak endpoint aktif didokumentasikan apa adanya tanpa modifikasi kode; penyeragaman wrapper untuk endpoint modul baru Fase 2–4 tercatat sebagai keputusan terbuka **OPEN-03** di [PRD](./PRD.md#81-daftar-keputusan-terbuka).
+
+### 2.2 Bentuk Error Response Standar (`ApiErrorResponse`) & Pengecualian Endpoint Health
+Kecuali respons kesiapan khusus dari endpoint Health saat basis data gagal/timeout (lihat tabel perbandingan di bawah dan §3.1), seluruh error (`4xx`/`5xx`) dari endpoint, `RateLimitMiddleware`, maupun exception tak terduga ditangani oleh global exception handlers pada [exceptions.py](../app/core/exceptions.py) dan dikembalikan melalui `error_response()` dengan bentuk seragam:
+
+```json
+{
+  "error": "Pesan kesalahan ramah pengguna dalam Bahasa Indonesia.",
+  "code": "MACHINE_READABLE_ERROR_CODE",
+  "details": null
+}
+```
+
+| Kondisi Error / Kegagalan | Endpoint Terdampak | Format Payload HTTP `503` Aktual | Sumber Implementasi |
+| :--- | :--- | :--- | :--- |
+| **Koneksi/Query MySQL Gagal atau Timeout (`3.0s`)** | `GET /health` & `GET /api/v1/health` | **Format Health Readiness Khusus:** `{ "status": "unhealthy", "service": "...", "environment": "...", "timestamp": "...Z", "checks": { "database": { "status": "down", "error": "..." } } }` | `health_check_handler()` ([health.py](../app/core/health.py#L55-L68)) |
+| **Redis Rate Limiter Down / Timeout (*Fail-Closed*)** | Seluruh endpoint non-exempt (termasuk `GET /api/v1/health`, **kecuali** `GET /health`) | **Format Global `error_response()`:** `{ "error": "Layanan pembatasan permintaan sementara tidak tersedia.", "code": "SERVICE_UNAVAILABLE", "details": null }` | `RateLimitMiddleware` ([rate_limiter.py](../app/core/rate_limiter.py#L330-L334)) |
+
+*Catatan OpenAPI `422` vs Runtime Aktual:* Skema OpenAPI `/openapi.json` menampilkan `HTTPValidationError` (`{ detail: [...] }`) bawaan FastAPI untuk status `422`, namun saat runtime **`validation_exception_handler` menimpa format tersebut** menjadi envelope `{ "error": "Validasi data input gagal.", "code": "VALIDATION_ERROR", "details": [{ "field": "...", "message": "...", "type": "..." }] }`.
+
+### 2.3 Katalog Error Codes (Aktif vs Persiapan Modul Planned)
+
+#### 2.3.1 Error Codes yang Benar-Benar Dihasilkan Endpoint Aktif, Middleware & Global Handlers (`[Implemented]`)
+
+| HTTP Status | `code` | Sumber / Makna pada Sistem Aktif |
+| :---: | :--- | :--- |
+| `400` | `INVALID_ROLE_FILTER`, `INVALID_STATUS_FILTER` | Parameter query filter `role`/`status` pada `GET /api/v1/users` tidak valid (`UserManagementService`). |
+| `401` | `UNAUTHENTICATED` | Cookie `dpm_ums_session` tidak ada (termasuk Bearer-only tanpa cookie), atau pengguna soft-deleted/tidak ditemukan. |
+| `401` | `INVALID_CREDENTIALS` | Email/NIM atau kata sandi salah pada `POST /api/v1/auth/login` (identik untuk akun fiktif & soft-deleted). |
+| `401` | `TOKEN_EXPIRED`, `INVALID_TOKEN` | Access JWT kedaluwarsa (`TOKEN_EXPIRED`) atau rusak/tanda tangan tidak cocok (`INVALID_TOKEN`). |
+| `401` | `SESSION_REVOKED` | Sesi `sesi_pengguna` sudah dicabut (`revoked_at`) atau melewati `expires_at` DB. |
+| `401` | `REFRESH_TOKEN_INVALID`, `REFRESH_TOKEN_REVOKED`, `REFRESH_TOKEN_EXPIRED` | Refresh token kosong/tidak dikenal, dicabut (logout/reuse detection/admin revoke), atau kedaluwarsa. |
+| `403` | `ACCOUNT_INACTIVE` | Akun memiliki `status_aktif = false` (diterima hanya setelah password/sesi terverifikasi). |
+| `403` | `CSRF_VALIDATION_FAILED` | Header `Origin`/`Referer` ditolak atau header `X-CSRF-Token` tidak cocok dengan cookie `dpm_ums_csrf`. |
+| `403` | `FORBIDDEN_PERMISSION`, `FORBIDDEN_ROLE_ESCALATION` | Kekurangan permission DB (mis. `user.manage` dengan 0 default grant), atau percobaan memberi role di luar batas izin aktor (`UserManagementService`). |
+| `404` | `ROUTE_NOT_FOUND` | Path URL tidak terdaftar pada aplikasi FastAPI (handler `StarletteHTTPException` 404). |
+| `404` | `USER_NOT_FOUND`, `ROLE_NOT_FOUND` | ID pengguna atau role tujuan pada `/api/v1/users*` tidak ditemukan/nonaktif. |
+| `405` | `METHOD_NOT_ALLOWED` | Metode HTTP tidak didukung oleh route yang cocok. |
+| `409` | `DATABASE_CONFLICT` | Pelanggaran `IntegrityError` SQLAlchemy pada handler global (lapisan pengaman DB). |
+| `409` | `EMAIL_ALREADY_EXISTS`, `NIM_ALREADY_EXISTS` | Duplikasi email atau NIM/NIK pada `/api/v1/users`. |
+| `409` | `CANNOT_DEACTIVATE_SELF`, `CANNOT_DEMOTE_SELF`, `LAST_ADMIN_PROTECTED` | Guard *anti-self-lockout* dan perlindungan pengelola pengguna aktif terakhir. |
+| `422` | `VALIDATION_ERROR`, `INVALID_STAFF_PROFILE` | Gagal validasi Pydantic/input (termasuk `extra="forbid"`, path/query param) atau pengisian `profil_pengurus` untuk role `mahasiswa`. |
+| `429` | `RATE_LIMIT_EXCEEDED` | Kuota permintaan global, `auth_refresh`, atau salah satu dari 3 dimensi `login_rate_limit` terlampaui (disertai `Retry-After`). |
+| `500` | `DATABASE_ERROR`, `INTERNAL_SERVER_ERROR` | Kegagalan transaksi/koneksi database (`SQLAlchemyError` selain `IntegrityError`) atau error tak terduga (zero leak SQL/traceback). |
+| `503` | `SERVICE_UNAVAILABLE` | Redis rate limiter down/timeout (*fail-closed*) dari `RateLimitMiddleware` (termasuk pada `/api/v1/health`; **catatan:** `/health` dan `/api/v1/health` saat MySQL down mengembalikan format readiness khusus `status: "unhealthy"`, bukan envelope `{error, code, details}`). |
+
+#### 2.3.2 Exception Classes, Error Codes & Helper yang Baru Disiapkan (Belum Dipicu oleh 12 Endpoint Aktif — `[Planned]`)
+
+Komponen di bawah sudah tersedia pada `app/core/exceptions.py`, `app/core/response.py`, atau `app/modules/rbac/`, namun **belum pernah dikembalikan** oleh ke-12 endpoint aktif saat ini:
+
+| Komponen / `code` | Status HTTP | Letak Sumber & Keterangan |
+| :--- | :---: | :--- |
+| `FORBIDDEN_ROLE` | `403` | Dihasilkan oleh `RbacService.ensure_roles()` / `require_roles()` (`rbac/service.py`) serta peta fallback `_HTTP_STATUS_CODE_MAP` `403`; baru diuji lewat route test dinamis, belum dipasang pada 12 endpoint aktif. |
+| `FORBIDDEN_CASE_OWNER` | `403` | Dihasilkan oleh `RbacService.ensure_case_access()` (`rbac/service.py`); disiapkan untuk penegakan BOLA modul kasus (`[Planned]`). |
+| `FileUploadException` (`FILE_UPLOAD_ERROR`) | `400` / `413` / `415` | Kelas exception siap pakai di `exceptions.py` untuk validasi unggahan lampiran aspirasi (`[Planned]`). |
+| `MLModelInferenceException` (`ML_INFERENCE_ERROR`) | `500` | Kelas exception siap pakai di `exceptions.py` untuk kegagalan inferensi pipeline ML (`[Planned]`). |
+| `DatabaseOperationException` | `500` | Kelas exception di `exceptions.py` (belum pernah di-`raise` eksplisit; saat ini error DB ditangani oleh `sqlalchemy_exception_handler`). |
+| Kode fallback generik (`BAD_REQUEST`, `NOT_FOUND`, `CONFLICT`, `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE`, `HTTP_ERROR`) | `400`/`404`/`409`/`413`/`415` | Default kelas `AppException` atau peta `_HTTP_STATUS_CODE_MAP` di `exceptions.py`; tidak pernah muncul dari ke-12 endpoint aktif karena semua endpoint aktif memakai kode spesifik atau handler validasi. |
+| `ApiResponse`, `PaginatedResponse`, `success_response()`, `paginated_response()` | `200`/`201` | Helper response envelope pada `app/core/response.py` yang belum digunakan endpoint aktif (**OPEN-03**). |
+
+---
+
+## 3. Bagian A — Endpoint Aktif `[Implemented]`
+
+Ringkasan seluruh **12 endpoint aktif** (10 path unik) pada `app/main.py` per verifikasi OpenAPI `3.1.0`:
+
+| No | Method | Path | Modul / Tag | Auth & Permission | CSRF | Rate Limit | Status |
+| :---: | :--- | :--- | :--- | :--- | :---: | :--- | :---: |
+| 1 | `GET` | `/health` | System Health | Publik | Tidak | Exempt global RL | `[Implemented]` |
+| 2 | `GET` | `/api/v1/health` | System Health | Publik | Tidak | Global RL (`60/min`) | `[Implemented]` |
+| 3 | `POST` | `/api/v1/auth/login` | Authentication | Publik | Tidak | Global RL + 3-dim `login_rate_limit()` | `[Implemented]` |
+| 4 | `POST` | `/api/v1/auth/refresh` | Authentication | Cookie `dpm_ums_refresh` | Wajib bila ada cookie auth / Origin | Global RL + `auth_refresh` (`60/min`) | `[Implemented]` |
+| 5 | `GET` | `/api/v1/auth/me` | Authentication | Cookie `dpm_ums_session` (`CurrentUser`) | Tidak | Global RL | `[Implemented]` |
+| 6 | `POST` | `/api/v1/auth/logout` | Authentication | Opsional (Idempoten) | Wajib jika ada cookie auth | Global RL | `[Implemented]` |
+| 7 | `GET` | `/api/v1/users` | User Management | `CurrentUser` + `user.manage` | Tidak | Global RL | `[Implemented]` |
+| 8 | `GET` | `/api/v1/users/{user_id}` | User Management | `CurrentUser` + `user.manage` | Tidak | Global RL | `[Implemented]` |
+| 9 | `POST` | `/api/v1/users` | User Management | `CurrentUser` + `user.manage` | Wajib (`require_csrf`) | Global RL | `[Implemented]` |
+| 10 | `PATCH` | `/api/v1/users/{user_id}` | User Management | `CurrentUser` + `user.manage` | Wajib (`require_csrf`) | Global RL | `[Implemented]` |
+| 11 | `PUT` | `/api/v1/users/{user_id}/role` | User Management | `CurrentUser` + `user.manage` | Wajib (`require_csrf`) | Global RL | `[Implemented]` |
+| 12 | `PATCH` | `/api/v1/users/{user_id}/status` | User Management | `CurrentUser` + `user.manage` | Wajib (`require_csrf`) | Global RL | `[Implemented]` |
+
+---
+
+### 3.1 System Health
+
+#### 1) `GET /health` &nbsp;|&nbsp; 2) `GET /api/v1/health` `[Implemented]`
+- **Tujuan:** Memeriksa kesiapan aplikasi serta konektivitas nyata ke MySQL (`SELECT 1` dan `SELECT @@session.time_zone`) dengan timeout `HEALTHCHECK_DB_TIMEOUT_SECONDS` (`3.0` detik).
+- **Authentication / Permission:** Publik (tanpa cookie maupun permission).
+- **Rate Limit & Perbedaan Perilaku `503`:**
+  - `GET /health` **dikecualikan** dari `RateLimitMiddleware` (ideal untuk probe infrastruktur). Satu-satunya respons `503` berasal dari `health_check_handler()` dengan format readiness khusus (`status: "unhealthy"`).
+  - `GET /api/v1/health` **melewati** `RateLimitMiddleware` (`60/minute` per IP). Jika ping MySQL gagal, respons `503` memakai format readiness khusus (`status: "unhealthy"`); namun jika Redis rate limiter gagal/timeout sebelum masuk handler, `RateLimitMiddleware` mengembalikan format global `error_response()` HTTP `503 SERVICE_UNAVAILABLE`.
+- **Request Body / Parameters:** Tidak ada.
+- **Status Codes:** `200 OK` (healthy), `503 Service Unavailable` (DB unhealthy pada `/health` & `/api/v1/health`, atau Redis rate limiter down pada `/api/v1/health`), `429 Too Many Requests` (`/api/v1/health` saja).
+
+**Contoh Response `200 OK` `[Contoh Data Fiktif]`:**
+```json
+{
+  "status": "healthy",
+  "service": "Sistem Manajemen Aspirasi Mahasiswa DPM UMS",
+  "environment": "development",
+  "timestamp": "2026-12-01T02:00:00.123456Z",
+  "checks": {
+    "database": {
+      "status": "up",
+      "latency_ms": 1.84,
+      "timezone": "+00:00"
+    }
+  }
+}
+```
+
+**Contoh Response `503 Service Unavailable` — Skenario 1: DB Down (`GET /health` & `GET /api/v1/health`) `[Contoh Data Fiktif]`:**
+```json
+{
+  "status": "unhealthy",
+  "service": "Sistem Manajemen Aspirasi Mahasiswa DPM UMS",
+  "environment": "development",
+  "timestamp": "2026-12-01T02:00:05.000000Z",
+  "checks": {
+    "database": {
+      "status": "down",
+      "error": "Koneksi basis data gagal atau tidak merespons."
+    }
+  }
+}
+```
+
+**Contoh Response `503 Service Unavailable` — Skenario 2: Redis Rate Limiter Down (`GET /api/v1/health` saja):**
+```json
+{
+  "error": "Layanan pembatasan permintaan sementara tidak tersedia.",
+  "code": "SERVICE_UNAVAILABLE",
+  "details": null
+}
+```
+
+---
+
+### 3.2 Authentication (`/api/v1/auth`)
+
+#### Skema Bersama `AuthUserResponse`
+Field yang dikembalikan pada `/login`, `/refresh`, dan `/me`:
+`id` (`int`), `nama` (`string`), `email` (`string`), `role` (`string`), `role_label` (`string`), `nomor_induk` (`string | null`), `status_aktif` (`bool`), `komisi` (`string | null`), `jabatan` (`string | null`), `fakultas` (`string | null`), `prodi` (`string | null`), `permissions` (`string[]`, terurut alfabetis dari live DB).
+
+#### 3) `POST /api/v1/auth/login` `[Implemented]`
+- **Tujuan:** Memverifikasi kredensial (email institusi atau NIM/NIK + kata sandi Argon2id), mencatat sesi stateful pada `sesi_pengguna` & generasi ke-1 pada `riwayat_refresh_token`, lalu menyetel 3 cookie autentikasi tanpa mengekspos token di body JSON.
+- **Authentication / Permission:** Publik.
+- **CSRF / Rate Limit:** Tidak membutuhkan CSRF. Dilindungi `RateLimitMiddleware` (`global:{ip}`) + `login_rate_limit()` 3 dimensi: `(ip, hmac(identifier))` `5/minute`, `(ip)` `30/minute`, dan `(hmac(identifier))` `5/15minute`.
+- **Request Body (`LoginRequest`):**
+  - `identifier`: `string` wajib, `1..150` karakter (tidak boleh hanya spasi; pencocokan email/NIM *case-insensitive*).
+  - `password`: `string` wajib, `6..128` karakter (tidak boleh hanya spasi).
+  - `rememberMe` *(alias `remember_me`)*: `boolean`, default `false` (`7` hari vs `14` hari TTL refresh token).
+- **Headers & Cookies Response:** Menyetel `Set-Cookie` untuk `dpm_ums_session` (`HttpOnly`, `Path=/`), `dpm_ums_refresh` (`HttpOnly`, `Path=/api/v1/auth`), dan `dpm_ums_csrf` (`HttpOnly=false`, `Path=/`).
+- **Status Codes:** `200 OK`, `401 Unauthorized` (`INVALID_CREDENTIALS`), `403 Forbidden` (`ACCOUNT_INACTIVE`), `422 Unprocessable Content` (`VALIDATION_ERROR`), `429 Too Many Requests` (`RATE_LIMIT_EXCEEDED`), `500 Internal Server Error` (`DATABASE_ERROR`), `503 Service Unavailable` (`SERVICE_UNAVAILABLE` bila Redis gangguan).
+
+**Contoh Request `[Contoh Data Fiktif]`:**
+```json
+{
+  "identifier": "contoh.koor@ums.ac.id",
+  "password": "ContohPasswordAman123",
+  "rememberMe": true
+}
+```
+
+**Contoh Response `200 OK` `[Contoh Data Fiktif]`:**
+```json
+{
+  "user": {
+    "id": 1,
+    "nama": "Contoh Koordinator",
+    "email": "contoh.koor@ums.ac.id",
+    "role": "koordinator",
+    "role_label": "Ketua Komisi I — Advokasi & Pengawasan",
+    "nomor_induk": "X000000001",
+    "status_aktif": true,
+    "komisi": "Komisi I (Advokasi & Pengawasan)",
+    "jabatan": "Ketua Komisi I — Advokasi & Pengawasan",
+    "fakultas": "Fakultas Hukum",
+    "prodi": "Ilmu Hukum",
+    "permissions": [
+      "advocacy.manage",
+      "aspiration.assign",
+      "aspiration.create",
+      "aspiration.resolve",
+      "aspiration.update",
+      "aspiration.verify",
+      "aspiration.view",
+      "case.view_own",
+      "classification.validate",
+      "dashboard.view",
+      "report.export"
+    ]
+  },
+  "message": "Login berhasil."
+}
+```
+
+#### 4) `POST /api/v1/auth/refresh` `[Implemented]`
+- **Tujuan:** Memvalidasi CSRF dan cookie refresh token, melakukan rotasi token atomik dengan penguncian baris InnoDB (`FOR UPDATE`), mendeteksi pemakaian ulang token lama (*reuse detection* -> mencabut seluruh *token family* sesi tersebut), serta menerbitkan 3 cookie baru dengan `Max-Age` dibatasi sisa masa berlaku `sesi.expires_at`.
+- **Authentication / Permission:** Cookie `dpm_ums_refresh`.
+- **CSRF / Rate Limit:** `validate_csrf_for_state_change` memeriksa `Origin`/`Referer` dan wajib header `X-CSRF-Token` cocok dengan cookie `dpm_ums_csrf` bila request membawa cookie auth (`dpm_ums_session`, `dpm_ums_refresh`, atau `dpm_ums_csrf`). Rate limit `global:{ip}` + `auth_refresh` (`60/minute`). *(Jika request tanpa cookie auth dan tanpa `Origin`/`Referer` asing, CSRF pass-through lalu service mengembalikan `401 REFRESH_TOKEN_INVALID` + `clear_auth_cookies`.)*
+- **Request Body:** Tidak diperlukan (atau `{}`).
+- **Perilaku Error & Cookie Clearing:**
+  - Jika gagal validasi CSRF (`403 CSRF_VALIDATION_FAILED`), cookie pengguna **tidak** dihapus.
+  - Jika gagal pada `AuthService.refresh_access_session` (`401 REFRESH_TOKEN_INVALID`, `REFRESH_TOKEN_REVOKED`, `REFRESH_TOKEN_EXPIRED`, `UNAUTHENTICATED`, atau `403 ACCOUNT_INACTIVE`), respons menyertakan `Set-Cookie` penghapusan (`Max-Age=0`) untuk ketiga cookie auth.
+- **Status Codes:** `200 OK`, `401 Unauthorized`, `403 Forbidden`, `429 Too Many Requests`, `500 Internal Server Error` (`DATABASE_ERROR`), `503 Service Unavailable`.
+
+**Contoh Response `200 OK` `[Contoh Data Fiktif]`:**
+```json
+{
+  "user": {
+    "id": 1,
+    "nama": "Contoh Koordinator",
+    "email": "contoh.koor@ums.ac.id",
+    "role": "koordinator",
+    "role_label": "Ketua Komisi I — Advokasi & Pengawasan",
+    "nomor_induk": "X000000001",
+    "status_aktif": true,
+    "komisi": "Komisi I (Advokasi & Pengawasan)",
+    "jabatan": "Ketua Komisi I — Advokasi & Pengawasan",
+    "fakultas": "Fakultas Hukum",
+    "prodi": "Ilmu Hukum",
+    "permissions": [
+      "advocacy.manage",
+      "aspiration.assign",
+      "aspiration.create",
+      "aspiration.resolve",
+      "aspiration.update",
+      "aspiration.verify",
+      "aspiration.view",
+      "case.view_own",
+      "classification.validate",
+      "dashboard.view",
+      "report.export"
+    ]
+  },
+  "message": "Sesi berhasil diperbarui."
+}
+```
+
+#### 5) `GET /api/v1/auth/me` `[Implemented]`
+- **Tujuan:** Mengembalikan identitas pengguna aktif beserta daftar permission terbaru dari DB (`roles`/`permissions`/`role_permissions`), memvalidasi tanda tangan JWT + keaktifan `sesi_pengguna` + `status_aktif` + `deleted_at IS NULL`.
+- **Authentication / Permission:** Wajib cookie `dpm_ums_session` (`CurrentUser`). Tidak ada permission khusus selain akun aktif.
+- **CSRF / Rate Limit:** Tidak butuh CSRF. Dilindungi `RateLimitMiddleware` (`60/minute`).
+- **Status Codes:** `200 OK`, `401 Unauthorized` (`UNAUTHENTICATED`, `INVALID_TOKEN`, `TOKEN_EXPIRED`, `SESSION_REVOKED`), `403 Forbidden` (`ACCOUNT_INACTIVE`), `429`, `500`, `503`.
+
+**Contoh Response `200 OK` `[Contoh Data Fiktif]`:**
+```json
+{
+  "user": {
+    "id": 3,
+    "nama": "Contoh Mahasiswa",
+    "email": "contoh.mhs@student.ums.ac.id",
+    "role": "mahasiswa",
+    "role_label": "Mahasiswa UMS",
+    "nomor_induk": "X200000003",
+    "status_aktif": true,
+    "komisi": null,
+    "jabatan": null,
+    "fakultas": null,
+    "prodi": null,
+    "permissions": ["aspiration.create"]
+  }
+}
+```
+
+#### 6) `POST /api/v1/auth/logout` `[Implemented]`
+- **Tujuan:** Mengakhiri sesi secara idempoten, mencabut baris `sesi_pengguna` (berdasarkan `sid` dari access JWT walaupun sudah expired dan/atau hash dari `dpm_ums_refresh`) beserta `riwayat_refresh_token`, dan menghapus ketiga cookie autentikasi (`Max-Age=0`).
+- **Authentication / Permission:** Opsional/Idempoten (mengembalikan `200` walaupun tanpa sesi).
+- **CSRF / Rate Limit:** Wajib `Origin`/`Referer` valid; jika request membawa cookie auth (`dpm_ums_session`, `dpm_ums_refresh`, atau `dpm_ums_csrf`), wajib menyertakan header `X-CSRF-Token` yang cocok (`403 CSRF_VALIDATION_FAILED`). Dilindungi `RateLimitMiddleware`.
+- **Status Codes:** `200 OK`, `403 Forbidden` (`CSRF_VALIDATION_FAILED`), `429`, `500` (`DATABASE_ERROR`), `503`.
+
+**Contoh Response `200 OK`:**
+```json
+{
+  "ok": true,
+  "message": "Sesi berhasil diakhiri."
+}
+```
+
+---
+
+### 3.3 User Management (`/api/v1/users`)
+
+> [!IMPORTANT]
+> Seluruh 6 endpoint `/api/v1/users*` mewajibkan `CurrentUser` + permission **`user.manage`**. Karena `user.manage` memiliki **0 default grant** di DB, seluruh role standar (`koordinator`, `anggota`, `mahasiswa`) akan menerima `403 FORBIDDEN_PERMISSION` sampai grant diberikan secara eksplisit.
+
+#### Skema Bersama `ManagedUserResponse` & `StaffProfileInput`/`Response`
+- **`ManagedUserResponse`:** `id`, `nama`, `email`, `role`, `role_label`, `nomor_induk`, `status_aktif`, `created_at` (ISO UTC), `updated_at` (ISO UTC), `profil_pengurus` (`StaffProfileResponse | null` — pada `UserManagementService` hanya diserialisasi jika `profil_pengurus.deleted_at IS NULL` dan role ∈ `{"koordinator", "anggota"}`).
+- **`StaffProfileInput` (`extra="forbid"`):** `komisi?` (`2..100`), `jabatan?` (`2..150`), `fakultas?` (`<=100`), `prodi?` (`<=100`), `spesialisasi?` (`string[]`, alias `spesialisasi_json`, `spesialisasiJson`), `ketersediaan?` (`tersedia | padat | cuti_sidang`), `kapasitas_maksimal?` (`1..50`, alias `kapasitasMaksimal`).
+
+#### 7) `GET /api/v1/users` `[Implemented]`
+- **Tujuan:** Menampilkan daftar akun pengguna non-deleted terpaginasi (`id ASC`) dengan pencarian dan filter.
+- **Auth & Permission:** `CurrentUser` + `user.manage`.
+- **Query Parameters:**
+  - `page`: `integer >= 1` (default `1`)
+  - `limit`: `integer 1..100` (default `10`)
+  - `search`: `string <= 150` (pencarian *case-insensitive* `LIKE` dengan escaping `%`/`_`/`\` pada `nama`, `email`, `nomor_induk`)
+  - `role`: `string <= 50` (`koordinator`, `anggota`, `mahasiswa`, atau `all`; selainnya -> `400 INVALID_ROLE_FILTER`)
+  - `status`: `string <= 20` (`all`, `active`/`aktif`/`true`/`1`, `inactive`/`nonaktif`/`false`/`0`; selainnya -> `400 INVALID_STATUS_FILTER`)
+- **Status Codes:** `200 OK`, `400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `422`, `429`, `500`, `503`.
+
+**Contoh Response `200 OK` `[Contoh Data Fiktif]`:**
+```json
+{
+  "items": [
+    {
+      "id": 2,
+      "nama": "Contoh Anggota",
+      "email": "contoh.anggota@dpm.ums.ac.id",
+      "role": "anggota",
+      "role_label": "Anggota Komisi I — Advokasi & Pengawasan",
+      "nomor_induk": "X000000002",
+      "status_aktif": true,
+      "created_at": "2026-12-01T01:00:00Z",
+      "updated_at": "2026-12-01T01:00:00Z",
+      "profil_pengurus": {
+        "komisi": "Komisi I (Advokasi & Pengawasan)",
+        "jabatan": "Anggota Komisi I — Advokasi & Pengawasan",
+        "fakultas": "FKIP",
+        "prodi": "PGSD",
+        "spesialisasi": ["Fasilitas Kampus"],
+        "ketersediaan": "tersedia",
+        "kapasitas_maksimal": 8
+      }
+    }
+  ],
+  "meta": {
+    "page": 1,
+    "limit": 10,
+    "total_items": 1,
+    "total_pages": 1,
+    "has_next": false,
+    "has_prev": false
+  }
+}
+```
+
+#### 8) `GET /api/v1/users/{user_id}` `[Implemented]`
+- **Tujuan:** Mengambil detail satu pengguna non-deleted beserta profil pengurusnya (tanpa `kata_sandi`).
+- **Auth & Permission:** `CurrentUser` + `user.manage`.
+- **Path Parameter:** `user_id` (`integer >= 1`).
+- **Status Codes:** `200 OK` (`UserDetailResponse`), `401`, `403`, `404 USER_NOT_FOUND`, `422`, `429`, `500`, `503`.
+
+**Contoh Response `200 OK` `[Contoh Data Fiktif]`:**
+```json
+{
+  "user": {
+    "id": 2,
+    "nama": "Contoh Anggota",
+    "email": "contoh.anggota@dpm.ums.ac.id",
+    "role": "anggota",
+    "role_label": "Anggota Komisi I — Advokasi & Pengawasan",
+    "nomor_induk": "X000000002",
+    "status_aktif": true,
+    "created_at": "2026-12-01T01:00:00Z",
+    "updated_at": "2026-12-01T01:00:00Z",
+    "profil_pengurus": null
+  }
+}
+```
+
+#### 9) `POST /api/v1/users` `[Implemented]`
+- **Tujuan:** Membuat akun pengguna baru dengan hash Argon2id, pengecekan duplikasi email/NIM, validasi role aktif DB, dan pencegahan *role escalation*.
+- **Auth, Permission & CSRF:** `CurrentUser` + `user.manage` + `require_csrf` (`Origin`/`Referer` + `X-CSRF-Token`).
+- **Request Body (`CreateUserRequest`, `extra="forbid"`):**
+  - `nama` (`2..150`), `email` (`5..150`, validasi format & lowercase), `password` (`8..128`, wajib kombinasi huruf+angka, menolak daftar sandi lemah & tidak boleh sama dengan email/local-part/NIM), `role` (`1..50`), `nomor_induk?` (`3..30` regex `[A-Za-z0-9._-]`, alias `nomorInduk`/`nim`), `status_aktif?` (`bool`, default `true`, alias `statusAktif`), `profil_pengurus?` (`StaffProfileInput`, alias `profilPengurus` — ditolak `422 INVALID_STAFF_PROFILE` bila `role` adalah `mahasiswa`).
+- **Status Codes:** `201 Created` (`UserMutationResponse`), `401`, `403` (`FORBIDDEN_PERMISSION`, `CSRF_VALIDATION_FAILED`, `FORBIDDEN_ROLE_ESCALATION`), `404 ROLE_NOT_FOUND`, `409` (`EMAIL_ALREADY_EXISTS`, `NIM_ALREADY_EXISTS`), `422` (`VALIDATION_ERROR`, `INVALID_STAFF_PROFILE`), `429`, `500`, `503`.
+
+**Contoh Request `[Contoh Data Fiktif]`:**
+```json
+{
+  "nama": "Contoh Pengurus Baru",
+  "email": "pengurus.baru@dpm.ums.ac.id",
+  "password": "ContohSandiKuat99",
+  "role": "anggota",
+  "nomor_induk": "X100000099",
+  "status_aktif": true,
+  "profil_pengurus": {
+    "jabatan": "Anggota Komisi I — Bidang Akademik",
+    "fakultas": "FKI",
+    "prodi": "Informatika",
+    "spesialisasi": ["Akademik & KRS"],
+    "kapasitas_maksimal": 8
+  }
+}
+```
+
+**Contoh Response `201 Created` `[Contoh Data Fiktif]`:**
+```json
+{
+  "user": {
+    "id": 4,
+    "nama": "Contoh Pengurus Baru",
+    "email": "pengurus.baru@dpm.ums.ac.id",
+    "role": "anggota",
+    "role_label": "Anggota Komisi I — Advokasi & Pengawasan",
+    "nomor_induk": "X100000099",
+    "status_aktif": true,
+    "created_at": "2026-12-01T02:10:00Z",
+    "updated_at": "2026-12-01T02:10:00Z",
+    "profil_pengurus": {
+      "komisi": "Komisi I (Advokasi & Pengawasan)",
+      "jabatan": "Anggota Komisi I — Bidang Akademik",
+      "fakultas": "FKI",
+      "prodi": "Informatika",
+      "spesialisasi": ["Akademik & KRS"],
+      "ketersediaan": "tersedia",
+      "kapasitas_maksimal": 8
+    }
+  },
+  "message": "Pengguna baru berhasil dibuat."
+}
+```
+
+#### 10) `PATCH /api/v1/users/{user_id}` `[Implemented]`
+- **Tujuan:** Memperbarui profil pengguna (`nama`, `email`, `nomor_induk`, `profil_pengurus`) tanpa mengubah kata sandi, role, status aktif, atau permission.
+- **Auth, Permission & CSRF:** `CurrentUser` + `user.manage` + `require_csrf`.
+- **Path Parameter:** `user_id` (`integer >= 1`).
+- **Request Body (`UpdateUserProfileRequest`, `extra="forbid"`):** Minimal satu field dari `nama?`, `email?`, `nomor_induk?` (`null` diperbolehkan untuk mengosongkan NIM), `profil_pengurus?`. Mengirim body `{}` atau field terlarang (`password`, `role`, `status_aktif`, `permissions`) ditolak `422`; mengirim `nama: null` atau `email: null` ditolak `422`.
+- **Status Codes:** `200 OK` (`UserMutationResponse`), `401`, `403`, `404 USER_NOT_FOUND`, `409` (`EMAIL_ALREADY_EXISTS`, `NIM_ALREADY_EXISTS`), `422` (`VALIDATION_ERROR`, `INVALID_STAFF_PROFILE`), `429`, `500`, `503`.
+
+**Contoh Request & Response `200 OK` `[Contoh Data Fiktif]`:**
+```json
+{
+  "nama": "Contoh Pengurus Diperbarui",
+  "profil_pengurus": {
+    "ketersediaan": "padat",
+    "kapasitas_maksimal": 10
+  }
+}
+```
+```json
+{
+  "user": {
+    "id": 4,
+    "nama": "Contoh Pengurus Diperbarui",
+    "email": "pengurus.baru@dpm.ums.ac.id",
+    "role": "anggota",
+    "role_label": "Anggota Komisi I — Advokasi & Pengawasan",
+    "nomor_induk": "X100000099",
+    "status_aktif": true,
+    "created_at": "2026-12-01T02:10:00Z",
+    "updated_at": "2026-12-01T02:15:00Z",
+    "profil_pengurus": {
+      "komisi": "Komisi I (Advokasi & Pengawasan)",
+      "jabatan": "Anggota Komisi I — Bidang Akademik",
+      "fakultas": "FKI",
+      "prodi": "Informatika",
+      "spesialisasi": ["Akademik & KRS"],
+      "ketersediaan": "padat",
+      "kapasitas_maksimal": 10
+    }
+  },
+  "message": "Profil pengguna berhasil diperbarui."
+}
+```
+
+#### 11) `PUT /api/v1/users/{user_id}/role` `[Implemented]`
+- **Tujuan:** Mengubah role pengguna secara terkontrol dengan guard anti-eskalasi (`target_perms ⊆ actor_perms`), anti-self-demote, perlindungan admin aktif terakhir, dan pencabutan seluruh sesi aktif target jika role berubah.
+- **Auth, Permission & CSRF:** `CurrentUser` + `user.manage` + `require_csrf`.
+- **Path Parameter:** `user_id` (`integer >= 1`).
+- **Request Body (`UpdateUserRoleRequest`, `extra="forbid"`):** `role` (`string`, wajib), `profil_pengurus?` (`StaffProfileInput`, hanya boleh jika role tujuan `koordinator` atau `anggota`).
+- **Status Codes:** `200 OK` (`UserMutationResponse`), `401`, `403` (`FORBIDDEN_PERMISSION`, `CSRF_VALIDATION_FAILED`, `FORBIDDEN_ROLE_ESCALATION`), `404` (`USER_NOT_FOUND`, `ROLE_NOT_FOUND`), `409` (`CANNOT_DEMOTE_SELF`, `LAST_ADMIN_PROTECTED`), `422`, `429`, `500`, `503`.
+
+**Contoh Request `[Contoh Data Fiktif]`:**
+```json
+{
+  "role": "koordinator",
+  "profil_pengurus": {
+    "jabatan": "Ketua Komisi I — Advokasi & Pengawasan"
+  }
+}
+```
+
+#### 12) `PATCH /api/v1/users/{user_id}/status` `[Implemented]`
+- **Tujuan:** Mengaktifkan (`true`) atau menonaktifkan (`false`) akun pengguna. Penonaktifan melarang pengelola menonaktifkan diri sendiri maupun pengelola aktif terakhir, serta otomatis mencabut seluruh sesi & refresh token aktif target di DB.
+- **Auth, Permission & CSRF:** `CurrentUser` + `user.manage` + `require_csrf`.
+- **Path Parameter:** `user_id` (`integer >= 1`).
+- **Request Body (`UpdateUserStatusRequest`, `extra="forbid"`):** `status_aktif` (`boolean`, alias `statusAktif`).
+- **Status Codes:** `200 OK` (`UserMutationResponse`), `401`, `403`, `404 USER_NOT_FOUND`, `409` (`CANNOT_DEACTIVATE_SELF`, `LAST_ADMIN_PROTECTED`), `422`, `429`, `500`, `503`.
+
+**Contoh Request & Response `200 OK` `[Contoh Data Fiktif]`:**
+```json
+{
+  "status_aktif": false
+}
+```
+```json
+{
+  "user": {
+    "id": 4,
+    "nama": "Contoh Pengurus Diperbarui",
+    "email": "pengurus.baru@dpm.ums.ac.id",
+    "role": "koordinator",
+    "role_label": "Ketua Komisi I — Advokasi & Pengawasan",
+    "nomor_induk": "X100000099",
+    "status_aktif": false,
+    "created_at": "2026-12-01T02:10:00Z",
+    "updated_at": "2026-12-01T02:20:00Z",
+    "profil_pengurus": {
+      "komisi": "Komisi I (Advokasi & Pengawasan)",
+      "jabatan": "Ketua Komisi I — Advokasi & Pengawasan",
+      "fakultas": "FKI",
+      "prodi": "Informatika",
+      "spesialisasi": ["Akademik & KRS"],
+      "ketersediaan": "padat",
+      "kapasitas_maksimal": 10
+    }
+  },
+  "message": "Akun pengguna berhasil dinonaktifkan."
+}
+```
+
+---
+
+## 4. Bagian B — Integrasi Frontend `[Frontend Prototype]`
+
+> [!WARNING]
+> Seluruh route di bawah berada di repository **frontend Next.js** (`src/app/api/**`), **bukan** endpoint FastAPI. Route `/api/public/*` dan `/api/dashboard/*` masih menggunakan penyimpanan volatil in-memory (`globalThis.__dpmCoordinatorStore`) dan tidak menyimpan data ke MySQL.
+
+### 4.1 Klasifikasi 21 Route Handler di Frontend Next.js
+
+| Kelompok | Path di Next.js (`src/app/api/`) | Method | Mekanisme Guard & CSRF | Keterangan & Pemetaan ke Backend |
+| :--- | :--- | :--- | :--- | :--- |
+| **BFF Auth Proxy** (4 route) | `/api/v1/auth/login`, `/refresh`, `/me`, `/logout` | `POST`, `POST`, `GET`, `POST` | `proxyToBackendAuth()` → `${INTERNAL_API_BASE_URL}/api/v1/auth/*` | **`[Implemented]` (Proxy):** Meneruskan `Cookie`, `Origin`, `Referer`, `X-CSRF-Token`, `X-Forwarded-For`, seluruh `Set-Cookie`, dan `Retry-After`/`X-RateLimit-*`/`X-Request-ID`. |
+| **Legacy Auth Retired** (3 route) | `/api/auth/login`, `/api/auth/logout`, `/api/auth/me` | `POST`, `POST`, `GET` | Mengembalikan `503 AUTH_PROVIDER_UNCONFIGURED` | **Dipensiunkan:** Digantikan oleh `/api/v1/auth/*`. |
+| **Prototipe Publik** (2 route) | `/api/public/aspirations` | `POST` | Publik (tanpa auth) | **`[Frontend Prototype]`:** Menerima JSON `categoryIndex` (`0..6`), `campusIndex`, tanpa `email`/`whatsapp`/`isConfidential` & tanpa upload biner. Target: `POST /api/v1/public/aspirations` `[Planned]`. |
+| | `/api/public/aspirations/[ticket]` | `GET` | Publik (tersanitasi) | **`[Frontend Prototype]`:** Lookup tiket di memori; tidak mengembalikan timeline DB maupun status survei. Target: `GET /api/v1/public/aspirations/{ticketCode}` `[Planned]`. |
+| **Prototipe Dashboard** (12 route, 19 handler) | `/api/dashboard/summary` | `GET` | `requireCoordinatorSession` (`dashboard.view`) | Query: `period`, `range`. Target: `GET /api/v1/dashboard/summary` `[Planned]`. |
+| | `/api/dashboard/aspirations` | `GET`, `POST` | `requireCoordinatorSession` + CSRF pada `POST` | `GET` filter intake; `POST` pencatatan aspirasi manual koordinator di memori. Target: modul `aspirations` `[Planned]`. |
+| | `/api/dashboard/aspirations/[id]` | `GET`, `PATCH` | `requireCoordinatorSession` + CSRF pada `PATCH` | `PATCH` aksi `accept`, `request_info`, `reject`, `validate_classification`. Target: modul `aspirations` & `classification` `[Planned]`. |
+| | `/api/dashboard/aspirations/[id]/promote` | `POST` | `requireCoordinatorSession` + CSRF | Promosi ke kasus operasional in-memory. Target: `POST /api/v1/dashboard/aspirations/{id}/promote` `[Planned]`. |
+| | `/api/dashboard/cases` | `GET` | `requireCommissionStaffSession` + BOLA (`anggota` ditolak `mode=board`, dikunci `scopeAssigneeId`) | Target: `GET /api/v1/dashboard/cases` `[Planned]`. |
+| | `/api/dashboard/cases/[id]` | `GET`, `PATCH` | `requireCommissionStaffSession` + CSRF pada `PATCH` + BOLA (`FORBIDDEN_CASE_OWNER`) | Target: `GET/PATCH /api/v1/dashboard/cases/{id}` `[Planned]`. |
+| | `/api/dashboard/cases/[id]/assign` | `POST` | `requireCoordinatorSession` + CSRF | Target: `POST /api/v1/dashboard/cases/{id}/assign` `[Planned]`. |
+| | `/api/dashboard/team` | `GET` | `requireCoordinatorSession` | Query `period`. Target: `GET /api/v1/dashboard/team` `[Planned]`. |
+| | `/api/dashboard/audiences` | `GET`, `POST` | `requireCoordinatorSession` + CSRF pada `POST` | Target: `GET/POST /api/v1/dashboard/audiences` `[Planned]`. |
+| | `/api/dashboard/issues` | `GET`, `POST` | `requireCoordinatorSession` + CSRF pada `POST` | Query `period`. Target: `GET/POST /api/v1/dashboard/issues` `[Planned]`. |
+| | `/api/dashboard/reports/export` | `GET` | `requireCoordinatorSession` | Query 16 parameter filter/preview/download (`pdf`/`xlsx`/`csv`). Target: `GET /api/v1/dashboard/reports/export` `[Planned]`. |
+| | `/api/dashboard/reports/history` | `GET` | `requireCoordinatorSession` | Query `q`, `period`, `type`, `format`, `page`, `pageSize`. Target: `GET /api/v1/dashboard/reports/history` `[Planned]`. |
+
+### 4.2 Kesenjangan Integrasi yang Perlu Diperhatikan Saat Migrasi ke FastAPI
+1. **Endpoint `/api/v1/users*` Belum Dikonsumsi Frontend:** Halaman manajemen akun admin belum tersedia di Next.js UI.
+2. **Halaman Publik `/aspirasi/progres` & `/aspirasi/statistik`:** Masih membaca data statis TypeScript (belum memanggil API).
+3. **Form `/aspirasi/kirim`:** Saat terhubung ke FastAPI nanti, payload harus diubah menjadi `multipart/form-data` agar file biner lampiran, `email`, dan `whatsapp` terkirim ke backend.
+4. **Halaman `/register`:** `RegisterForm.tsx` bersifat gate client-side; `authService.register()` melempar error `403 REGISTRATION_MANAGED_BY_SECRETARIAT`.
+
+---
+
+## 5. Bagian C — Endpoint Target `[Planned]`
+
+> [!CAUTION]
+> Seluruh endpoint dalam Bagian C berstatus **`[Planned]`** — **belum diimplementasikan** di router FastAPI dan **belum ada** di skema OpenAPI `3.1.0`. Daftar ini merupakan ringkasan spesifikasi target dari [requirement_api.md](../requirement_api.md) §12 & temuan frontend untuk menjadi panduan pengembangan Phase 2–4 (bentuk detail payload dan envelope sukses final dapat disesuaikan setelah keputusan terbuka **OPEN-01** s.d. **OPEN-05** disepakati).
+
+### 5.1 Meta & Public Aspirations `[Planned]`
+
+| Method | Path Usulan | Tujuan | Aktor / Auth Target | Status |
+| :--- | :--- | :--- | :--- | :---: |
+| `GET` | `/api/v1/meta/categories` | Mengambil master `kategori` aktif, daftar unit tujuan, dan kampus untuk sinkronisasi dropdown UI. | Publik | `[Planned]` |
+| `POST` | `/api/v1/public/aspirations` | Pengajuan aspirasi baru (`multipart/form-data` + upload file biner <= 5 MB) + inferensi Linear SVM + terbitkan `kode_pelacakan`. | Publik (opsional sesi `mahasiswa`) | `[Planned]` |
+| `GET` | `/api/v1/public/aspirations` | Daftar ledger progres publik tersanitasi, filter, sort, paginasi (`/aspirasi/progres`). | Publik | `[Planned]` |
+| `GET` | `/api/v1/public/aspirations/statistics` | Statistik agregat publik (`/aspirasi/statistik` & `/aspirasi`), zero PII. | Publik | `[Planned]` |
+| `GET` | `/api/v1/public/aspirations/{ticketCode}` | Pelacakan publik satu tiket beserta `publicTimeline` (`tampil_publik=1`) & status survei. | Publik | `[Planned]` |
+| `POST` | `/api/v1/public/aspirations/{ticketCode}/survey` | Pengiriman survei kepuasan (bintang `1..5` + ulasan) maks. 1x setelah status `Selesai`. | Publik / Mahasiswa pemilik *(anti-spam: OPEN-04)* | `[Planned]` |
+
+### 5.2 Aspirations Intake, Attachment & ML Classification HITL `[Planned]`
+
+| Method | Path Usulan | Tujuan | Aktor / Permission Target | Status |
+| :--- | :--- | :--- | :--- | :---: |
+| `GET` | `/api/v1/dashboard/aspirations` | Daftar & filter seluruh aspirasi masuk Komisi I terpaginasi (`/dashboard/aspirasi`). | `CurrentUser` + `aspiration.view` (`koordinator`) | `[Planned]` |
+| `POST` | `/api/v1/dashboard/aspirations` | Pencatatan aspirasi manual langsung oleh pengurus dari dashboard *(hadir di frontend prototype)*. | `CurrentUser` + `aspiration.create` / `aspiration.verify` + CSRF | `[Planned]` |
+| `GET` | `/api/v1/dashboard/aspirations/{id}` | Detail aspirasi lengkap, 3 rekomendasi ML tanpa confidence %, riwayat koreksi & verifikasi. | `CurrentUser` + `aspiration.view` | `[Planned]` |
+| `PATCH` | `/api/v1/dashboard/aspirations/{id}` | Verifikasi intake (`accept`, `request_info`, `reject`) dan/atau validasi/koreksi klasifikasi ML (`validate_classification`). *(Dapat dipecah ke `.../classification` jika diperlukan.)* | `CurrentUser` + `aspiration.verify` / `classification.validate` + CSRF | `[Planned]` |
+| `POST` | `/api/v1/dashboard/aspirations/{id}/promote` | Promosi aspirasi terverifikasi menjadi Kasus Operasional (`nomor_kasus`, `tenggat_sla`, optional PIC). | `CurrentUser` + `aspiration.assign` + CSRF | `[Planned]` |
+| `GET` | `/api/v1/dashboard/attachments/{attachmentId}/download` | Unduhan biner lampiran privat di luar webroot dengan pemeriksaan kepemilikan kasus. | `CurrentUser` + `aspiration.view` atau `case.view_own` (BOLA PIC) | `[Planned]` |
+
+### 5.3 Cases, Workflow & Team Management `[Planned]`
+
+| Method | Path Usulan | Tujuan | Aktor / Permission Target | Status |
+| :--- | :--- | :--- | :--- | :---: |
+| `GET` | `/api/v1/dashboard/cases` | Daftar/Kanban kasus operasional & Live Board (`mode=board` khusus `dashboard.view`; `anggota` terkunci PIC sendiri). | `CurrentUser` + `aspiration.view` atau `case.view_own` | `[Planned]` |
+| `GET` | `/api/v1/dashboard/cases/{id}` | Detail kasus operasional + aspirasi asal + ML read-only + riwayat penugasan + linimasa + audiensi terkait. | `CurrentUser` + `ensure_case_access` (BOLA) | `[Planned]` |
+| `PATCH` | `/api/v1/dashboard/cases/{id}` | Update progres kasus; ubah prioritas, eskalasi, penutupan (`Selesai`), dan aksi Live Board dibatasi hanya `aspiration.resolve` (`koordinator`). | `CurrentUser` + `aspiration.update` / `aspiration.resolve` + CSRF + BOLA | `[Planned]` |
+| `POST` | `/api/v1/dashboard/cases/{id}/assign` | Penetapan atau pengalihan PIC anggota (`riwayat_penugasan` + `riwayat_status`). | `CurrentUser` + `aspiration.assign` + CSRF | `[Planned]` |
+| `GET` | `/api/v1/dashboard/team` | Direktori tim, utilisasi kapasitas aktif, dan statistik kinerja per anggota per periode. | `CurrentUser` + `dashboard.view` (`koordinator`) | `[Planned]` |
+
+### 5.4 Advocacy, Dashboard Summary, Reports & Lanjutan `[Planned]`
+
+| Method | Path Usulan | Tujuan | Aktor / Permission Target | Status |
+| :--- | :--- | :--- | :--- | :---: |
+| `GET` | `/api/v1/dashboard/audiences` | Daftar & pencarian log audiensi kampus. | `CurrentUser` + `advocacy.manage` | `[Planned]` |
+| `POST` | `/api/v1/dashboard/audiences` | Mencatat log audiensi kampus baru tertaut kode tiket aspirasi. | `CurrentUser` + `advocacy.manage` + CSRF | `[Planned]` |
+| `PATCH` | `/api/v1/dashboard/audiences/{id}` | Memperbarui status, jadwal, atau risalah hasil audiensi. | `CurrentUser` + `advocacy.manage` + CSRF | `[Planned]` |
+| `GET` | `/api/v1/dashboard/issues` | Pemetaan isu agregat (per kategori, kampus, fakultas, unit) dan daftar Bank Isu / Rekomendasi. | `CurrentUser` + `advocacy.manage` | `[Planned]` |
+| `POST` | `/api/v1/dashboard/issues` | Menambahkan rekomendasi kebijakan baru ke Bank Isu. | `CurrentUser` + `advocacy.manage` + CSRF | `[Planned]` |
+| `GET` | `/api/v1/dashboard/summary` | Agregasi terpadu seluruh KPI, alur 5 tahap, tren 6/12/18 bulan, top-5 kasus, rekap ML, tim, aktivitas, dan agenda. | `CurrentUser` + `dashboard.view` | `[Planned]` |
+| `GET` | `/api/v1/dashboard/reports/export` | Pratinjau laporan terpaginasi (`download=0`) atau streaming berkas PDF/XLSX/CSV (`download=1`) dengan 2 mode privasi & audit `riwayat_ekspor`. | `CurrentUser` + `report.export` | `[Planned]` |
+| `GET` | `/api/v1/dashboard/reports/history` | Riwayat audit ekspor laporan (`riwayat_ekspor`). | `CurrentUser` + `report.export` | `[Planned]` |
+| `GET`/`POST`/`PATCH` | `/api/v1/agendas*` *(opsional)* | Pengelolaan & publikasi `agenda_parlemen` dinamis (menunggu keputusan OPEN-05). | Publik (read) / `koordinator` (write) | `[Planned]` |
+| `POST` | `/api/v1/auth/change-password`, `/register` | Ubah kata sandi akun sendiri & registrasi mandiri mahasiswa (pengembangan lanjutan). | `CurrentUser` / Publik | `[Planned]` |

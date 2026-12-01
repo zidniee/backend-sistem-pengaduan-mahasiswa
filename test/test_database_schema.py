@@ -1,17 +1,15 @@
 import asyncio
 from sqlalchemy import text
 
-from app.core.config import settings
 from app.models import (
-    AsyncSessionLocal,
     Base,
     Pengguna,
     PeranPengguna,
     StatusAspirasi,
     StatusVerifikasi,
     UrgensiAspirasi,
-    engine,
 )
+from db_guard import TestDatabaseContext
 
 EXPECTED_TABLES = {
     "pengguna",
@@ -30,6 +28,7 @@ EXPECTED_TABLES = {
     "riwayat_ekspor",
     "agenda_parlemen",
     "sesi_pengguna",
+    "riwayat_refresh_token",
     "roles",
     "permissions",
     "role_permissions",
@@ -37,7 +36,7 @@ EXPECTED_TABLES = {
 
 
 def test_orm_metadata_contains_all_expected_tables() -> None:
-    """Ensure all 19 expected tables (15 core + sesi_pengguna + 3 RBAC) are registered."""
+    """Ensure all 20 expected tables are registered on Base.metadata."""
     assert set(Base.metadata.tables.keys()) == EXPECTED_TABLES
 
 
@@ -118,54 +117,61 @@ def test_enums_and_sensitive_repr_redaction() -> None:
     assert "secret-argon2-hash" not in rendered
     assert "kata_sandi" not in rendered
 
+    from app.models import RiwayatRefreshToken
 
-def test_live_mysql_database_schema_and_utc_session() -> None:
-    """Integration check against db_pengaduan_aspirasi: tables, InnoDB/utf8mb4, CHECK, UTC."""
+    dummy_rt = RiwayatRefreshToken(sesi_id=1, token_hash="raw-sha256-secret-digest", generation=1)
+    rt_rendered = repr(dummy_rt)
+    assert "raw-sha256-secret-digest" not in rt_rendered
+    assert "token_hash" not in rt_rendered
+
+
+def test_live_mysql_database_schema_and_utc_session(
+    isolated_test_db: TestDatabaseContext,
+) -> None:
+    """Integration check against isolated test DB: 20 tables, InnoDB/utf8mb4, CHECK, UTC."""
 
     async def _verify() -> None:
-        try:
-            async with AsyncSessionLocal() as session:
-                db_name = (await session.execute(text("SELECT DATABASE()"))).scalar_one()
-                tz = (await session.execute(text("SELECT @@session.time_zone"))).scalar_one()
+        async with isolated_test_db.session_factory() as session:
+            db_name = (await session.execute(text("SELECT DATABASE()"))).scalar_one()
+            tz = (await session.execute(text("SELECT @@session.time_zone"))).scalar_one()
 
-                assert db_name == settings.DB_NAME == "db_pengaduan_aspirasi"
-                assert tz == "+00:00"
+            assert db_name == isolated_test_db.db_name
+            assert db_name != "db_pengaduan_aspirasi"
+            assert tz == "+00:00"
 
-                tables_res = await session.execute(
-                    text(
-                        """
-                        SELECT TABLE_NAME, ENGINE, TABLE_COLLATION
-                        FROM information_schema.TABLES
-                        WHERE TABLE_SCHEMA = :schema
-                        """
-                    ),
-                    {"schema": settings.DB_NAME},
-                )
-                table_rows = {row[0]: (row[1], row[2]) for row in tables_res.fetchall()}
+            tables_res = await session.execute(
+                text(
+                    """
+                    SELECT TABLE_NAME, ENGINE, TABLE_COLLATION
+                    FROM information_schema.TABLES
+                    WHERE TABLE_SCHEMA = :schema
+                    """
+                ),
+                {"schema": isolated_test_db.db_name},
+            )
+            table_rows = {row[0]: (row[1], row[2]) for row in tables_res.fetchall()}
 
-                assert EXPECTED_TABLES.issubset(table_rows.keys())
-                assert "alembic_version" in table_rows
+            assert EXPECTED_TABLES.issubset(table_rows.keys())
+            assert "alembic_version" in table_rows
 
-                for table_name in EXPECTED_TABLES:
-                    db_engine, collation = table_rows[table_name]
-                    assert db_engine == "InnoDB"
-                    assert collation == "utf8mb4_unicode_ci"
+            for table_name in EXPECTED_TABLES:
+                db_engine, collation = table_rows[table_name]
+                assert db_engine == "InnoDB"
+                assert collation == "utf8mb4_unicode_ci"
 
-                chk_res = await session.execute(
-                    text(
-                        """
-                        SELECT CONSTRAINT_NAME
-                        FROM information_schema.TABLE_CONSTRAINTS
-                        WHERE TABLE_SCHEMA = :schema
-                          AND TABLE_NAME = 'survei_kepuasan'
-                          AND CONSTRAINT_TYPE = 'CHECK'
-                        """
-                    ),
-                    {"schema": settings.DB_NAME},
-                )
-                checks = {row[0] for row in chk_res.fetchall()}
-                assert "chk_survei_bintang" in checks
-        finally:
-            await engine.dispose()
+            chk_res = await session.execute(
+                text(
+                    """
+                    SELECT CONSTRAINT_NAME
+                    FROM information_schema.TABLE_CONSTRAINTS
+                    WHERE TABLE_SCHEMA = :schema
+                      AND TABLE_NAME = 'survei_kepuasan'
+                      AND CONSTRAINT_TYPE = 'CHECK'
+                    """
+                ),
+                {"schema": isolated_test_db.db_name},
+            )
+            checks = {row[0] for row in chk_res.fetchall()}
+            assert "chk_survei_bintang" in checks
 
     asyncio.run(_verify())

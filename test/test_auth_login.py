@@ -6,17 +6,18 @@ from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import NullPool
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.rate_limiter import default_rate_limiter
 from app.core.security import decode_access_token, hash_password
 from app.main import create_app
 from app.models import Pengguna, PeranPengguna, SesiPengguna
-from app.models.base import register_mysql_utc_listener
+import app.models.session as db_session_mod
 from app.modules.auth.repository import hash_refresh_token
 from app.modules.users.repository import UserRepository
+
+pytestmark = pytest.mark.usefixtures("seeded_test_db")
 
 
 def _reset_limiter_sync() -> None:
@@ -24,19 +25,9 @@ def _reset_limiter_sync() -> None:
 
 
 async def _run_isolated_db(coro_fn):
-    """Execute DB test operations using an isolated NullPool engine outside TestClient's loop."""
-    local_engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
-    register_mysql_utc_listener(local_engine.sync_engine)
-    session_factory = async_sessionmaker(
-        bind=local_engine,
-        class_=AsyncSession,
-        expire_on_commit=False,
-    )
-    try:
-        async with session_factory() as session:
-            return await coro_fn(session)
-    finally:
-        await local_engine.dispose()
+    """Execute DB test operations against the centralized isolated test DB."""
+    async with db_session_mod.AsyncSessionLocal() as session:
+        return await coro_fn(session)
 
 
 def _create_temp_user(
@@ -106,6 +97,9 @@ def test_login_success_uses_httponly_cookies_without_body_tokens() -> None:
         assert user_coord["status_aktif"] is True
         assert user_coord["komisi"] == "Komisi I (Advokasi & Pengawasan)"
         assert user_coord["jabatan"] is not None
+        assert "dashboard.view" in user_coord["permissions"]
+        assert "aspiration.view" in user_coord["permissions"]
+        assert "user.manage" not in user_coord["permissions"]
 
         serialized_coord = json.dumps(body_coord)
         assert "kata_sandi" not in serialized_coord
@@ -172,6 +166,11 @@ def test_login_success_uses_httponly_cookies_without_body_tokens() -> None:
         assert set(body_member.keys()) == {"user", "message"}
         assert body_member["user"]["role"] == "anggota"
         assert body_member["user"]["email"] == settings.SEED_MEMBER_EMAIL
+        assert body_member["user"]["permissions"] == [
+            "aspiration.create",
+            "aspiration.update",
+            "case.view_own",
+        ]
 
         member_cookies = _get_set_cookie_headers(res_member)
         member_refresh_hdr = next(
@@ -191,6 +190,7 @@ def test_login_success_uses_httponly_cookies_without_body_tokens() -> None:
         body_student = res_student.json()
         assert body_student["user"]["role"] == "mahasiswa"
         assert body_student["user"]["jabatan"] is None
+        assert body_student["user"]["permissions"] == ["aspiration.create"]
 
 
 def test_login_rejects_wrong_password_unknown_and_deleted_user_identically() -> None:

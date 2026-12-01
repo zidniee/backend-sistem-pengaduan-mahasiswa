@@ -27,6 +27,7 @@ pwdlib[argon2]
 # Utilities & Environment
 python-dotenv
 aiofiles
+redis>=5.0.0
 
 # Testing
 httpx

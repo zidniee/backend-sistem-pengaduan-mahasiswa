@@ -30,6 +30,13 @@ class PeranPengguna(str, enum.Enum):
     KOORDINATOR = "koordinator"
 
 
+ROLE_LABELS: dict[PeranPengguna, str] = {
+    PeranPengguna.KOORDINATOR: "Ketua Komisi I — Advokasi & Pengawasan",
+    PeranPengguna.ANGGOTA: "Anggota Komisi I — Advokasi & Pengawasan",
+    PeranPengguna.MAHASISWA: "Mahasiswa UMS",
+}
+
+
 class KetersediaanPengurus(str, enum.Enum):
     """Operational availability status for Commission I staff."""
 
@@ -44,8 +51,8 @@ class Pengguna(Base, TimestampMixin, SoftDeleteMixin):
     __tablename__ = "pengguna"
     __table_args__ = (
         UniqueConstraint("email", name="uq_pengguna_email"),
+        UniqueConstraint("nomor_induk", name="uq_pengguna_nomor_induk"),
         Index("idx_pengguna_peran", "peran"),
-        Index("idx_pengguna_nomor_induk", "nomor_induk"),
         MYSQL_TABLE_OPTS,
     )
 

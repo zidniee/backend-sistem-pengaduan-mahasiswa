@@ -218,6 +218,25 @@ class DatabaseOperationException(AppException):
         )
 
 
+class ServiceUnavailableException(AppException):
+    """HTTP 503: Upstream security/infrastructure dependency unavailable (fail-closed)."""
+
+    def __init__(
+        self,
+        message: str = "Layanan sementara tidak tersedia. Silakan coba beberapa saat lagi.",
+        code: str = "SERVICE_UNAVAILABLE",
+        details: Optional[Any] = None,
+        headers: Optional[Dict[str, str]] = None,
+    ):
+        super().__init__(
+            message=message,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            code=code,
+            details=details,
+            headers=headers,
+        )
+
+
 # ===========================================================================
 # 3. Global Exception Handler Functions
 # ===========================================================================
@@ -232,6 +251,7 @@ _HTTP_STATUS_CODE_MAP: Dict[int, tuple[str, str]] = {
     status.HTTP_413_CONTENT_TOO_LARGE: ("PAYLOAD_TOO_LARGE", "Ukuran permintaan melebihi batas."),
     status.HTTP_415_UNSUPPORTED_MEDIA_TYPE: ("UNSUPPORTED_MEDIA_TYPE", "Tipe media tidak didukung."),
     status.HTTP_429_TOO_MANY_REQUESTS: ("RATE_LIMIT_EXCEEDED", "Terlalu banyak permintaan."),
+    status.HTTP_503_SERVICE_UNAVAILABLE: ("SERVICE_UNAVAILABLE", "Layanan sementara tidak tersedia."),
 }
 
 

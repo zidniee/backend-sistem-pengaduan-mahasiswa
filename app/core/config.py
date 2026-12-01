@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     DB_PASSWORD: str = ""
     DB_NAME: str = "db_pengaduan_aspirasi"
     DATABASE_URL: Optional[str] = None
+    TEST_DATABASE_URL: Optional[str] = None
     DATABASE_ECHO: bool = False
 
     @staticmethod
@@ -52,6 +53,16 @@ class Settings(BaseSettings):
         separator = "&" if "?" in url else "?"
         return f"{url}{separator}charset=utf8mb4"
 
+    @classmethod
+    def _normalize_async_mysql_url(cls, raw_url: str) -> str:
+        """Normalize MySQL URL dialects to mysql+asyncmy:// with utf8mb4 charset."""
+        url = raw_url.strip()
+        if url.startswith("mysql://"):
+            url = url.replace("mysql://", "mysql+asyncmy://", 1)
+        elif url.startswith("mysql+pymysql://"):
+            url = url.replace("mysql+pymysql://", "mysql+asyncmy://", 1)
+        return cls._ensure_charset(url)
+
     @field_validator("DATABASE_URL", mode="before")
     @classmethod
     def assemble_database_url(cls, v: Optional[str], info) -> str:
@@ -59,12 +70,7 @@ class Settings(BaseSettings):
         and normalize dialects to mysql+asyncmy://.
         """
         if isinstance(v, str) and v.strip():
-            url = v.strip()
-            if url.startswith("mysql://"):
-                url = url.replace("mysql://", "mysql+asyncmy://", 1)
-            elif url.startswith("mysql+pymysql://"):
-                url = url.replace("mysql+pymysql://", "mysql+asyncmy://", 1)
-            return cls._ensure_charset(url)
+            return cls._normalize_async_mysql_url(v)
 
         data = info.data
         user = data.get("DB_USER", "root")
@@ -73,6 +79,14 @@ class Settings(BaseSettings):
         port = data.get("DB_PORT", 3306)
         name = data.get("DB_NAME", "db_pengaduan_aspirasi")
         return f"mysql+asyncmy://{user}:{password}@{host}:{port}/{name}?charset=utf8mb4"
+
+    @field_validator("TEST_DATABASE_URL", mode="before")
+    @classmethod
+    def normalize_test_database_url(cls, v: Optional[str]) -> Optional[str]:
+        """Normalize optional isolated TEST_DATABASE_URL without ever falling back to dev DB."""
+        if not isinstance(v, str) or not v.strip():
+            return None
+        return cls._normalize_async_mysql_url(v)
 
     @property
     def sync_database_url(self) -> str:
@@ -193,11 +207,24 @@ class Settings(BaseSettings):
     RATE_LIMIT_ENABLED: bool = True
     RATE_LIMIT: str = "60/minute"
     RATE_LIMIT_LOGIN: str = "5/minute"
+    RATE_LIMIT_LOGIN_IP: str = "30/minute"
     RATE_LIMIT_PUBLIC_SUBMIT: str = "5/15minute"
     RATE_LIMIT_PUBLIC_TRACK: str = "30/minute"
+    REDIS_URL: Optional[str] = None
+    RATE_LIMIT_KEY_PREFIX: str = "dpm_ums:rl:"
+    RATE_LIMIT_REDIS_TIMEOUT_SECONDS: float = 1.5
+    RATE_LIMIT_FAIL_OPEN: bool = False
     TRUSTED_PROXY_HEADERS: bool = False
     LOGIN_ATTEMPT_LIMIT: int = 5
     LOGIN_LOCKOUT_TIME: int = 15  # minutes
+
+    @field_validator("REDIS_URL", mode="before")
+    @classmethod
+    def normalize_redis_url(cls, v: Optional[str]) -> Optional[str]:
+        if isinstance(v, str):
+            cleaned = v.strip()
+            return cleaned or None
+        return v
 
     # Health Check
     HEALTHCHECK_DB_TIMEOUT_SECONDS: float = 3.0

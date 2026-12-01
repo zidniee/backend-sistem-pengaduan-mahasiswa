@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import secrets
-from typing import Dict, Optional
+from typing import Dict, List, Optional, Sequence
 import uuid
 
 import jwt
@@ -27,8 +27,10 @@ from app.modules.auth.schemas import (
     LoginRequest,
     LoginResponse,
     LogoutResponse,
+    RefreshResponse,
 )
-from app.modules.users.models import Pengguna, PeranPengguna
+from app.modules.rbac.repository import RbacRepository
+from app.modules.users.models import Pengguna, PeranPengguna, ROLE_LABELS
 from app.modules.users.repository import UserRepository
 
 logger = get_logger(__name__)
@@ -36,18 +38,11 @@ logger = get_logger(__name__)
 # Precomputed once at import to normalize verification timing for unknown identifiers
 _DUMMY_ARGON2_HASH: str = hash_password("dpm-ums-anti-enumeration-timing-guard")
 
-_ROLE_LABELS: Dict[PeranPengguna, str] = {
-    PeranPengguna.KOORDINATOR: "Ketua Komisi I — Advokasi & Pengawasan",
-    PeranPengguna.ANGGOTA: "Anggota Komisi I — Advokasi & Pengawasan",
-    PeranPengguna.MAHASISWA: "Mahasiswa UMS",
-}
-
 
 @dataclass(frozen=True)
-class LoginCookieIssueResult:
-    """Internal result carrying sanitized JSON payload plus cookie tokens for router."""
+class _BaseCookieIssueResult:
+    """Internal token bundle shared across cookie-issuing auth endpoints."""
 
-    response: LoginResponse
     access_token: str
     refresh_token: str
     csrf_token: str
@@ -55,30 +50,66 @@ class LoginCookieIssueResult:
     refresh_max_age: int
 
 
+@dataclass(frozen=True)
+class LoginCookieIssueResult(_BaseCookieIssueResult):
+    """Internal result carrying sanitized JSON payload plus cookie tokens for login."""
+
+    response: LoginResponse
+
+
+@dataclass(frozen=True)
+class RefreshCookieIssueResult(_BaseCookieIssueResult):
+    """Internal result carrying sanitized JSON payload plus cookie tokens for refresh."""
+
+    response: RefreshResponse
+
+
 class AuthService:
     """Business logic for credential verification, cookie session validation, and logout."""
 
     @staticmethod
-    def serialize_user(user: Pengguna) -> AuthUserResponse:
+    def serialize_user(
+        user: Pengguna,
+        permissions: Optional[Sequence[str]] = None,
+    ) -> AuthUserResponse:
         """Convert DB Pengguna entity and optional staff profile to safe response schema."""
         profile = user.profil_pengurus
+        normalized_permissions = sorted({perm for perm in (permissions or []) if perm})
         return AuthUserResponse(
             id=user.id,
             nama=user.nama,
             email=user.email,
             role=user.peran.value,
-            role_label=_ROLE_LABELS.get(user.peran, user.peran.value),
+            role_label=ROLE_LABELS.get(user.peran, user.peran.value),
             nomor_induk=user.nomor_induk,
             status_aktif=user.status_aktif,
             komisi=profile.komisi if profile else None,
             jabatan=profile.jabatan if profile else None,
             fakultas=profile.fakultas if profile else None,
             prodi=profile.prodi if profile else None,
+            permissions=normalized_permissions,
         )
 
     @staticmethod
-    def _build_user_summary(user: Pengguna) -> AuthUserResponse:
-        return AuthService.serialize_user(user)
+    def _build_user_summary(
+        user: Pengguna,
+        permissions: Optional[Sequence[str]] = None,
+    ) -> AuthUserResponse:
+        return AuthService.serialize_user(user, permissions=permissions)
+
+    @staticmethod
+    async def resolve_user_permissions(
+        session: AsyncSession,
+        user: Pengguna,
+    ) -> List[str]:
+        """Resolve active RBAC permissions for the user's current role from MySQL."""
+        is_known_role, role_permissions = await RbacRepository.get_active_role_permissions(
+            session,
+            user.peran.value,
+        )
+        if not is_known_role:
+            return []
+        return sorted(role_permissions)
 
     @classmethod
     async def authenticate_login(
@@ -138,6 +169,7 @@ class AuthService:
             ip_address=client_ip,
             user_agent=user_agent,
         )
+        permissions = await cls.resolve_user_permissions(session, user)
         await session.commit()
 
         access_token = create_access_token(
@@ -149,7 +181,7 @@ class AuthService:
         logger.info("Authentication succeeded for user_id=%d role=%s", user.id, user.peran.value)
         return LoginCookieIssueResult(
             response=LoginResponse(
-                user=cls._build_user_summary(user),
+                user=cls._build_user_summary(user, permissions=permissions),
                 message="Login berhasil.",
             ),
             access_token=access_token,
@@ -225,7 +257,8 @@ class AuthService:
     ) -> AuthUserResponse:
         """Validate cookie session and return serialized sanitized user summary."""
         user = await cls.authenticate_access_session(session, raw_access_token)
-        return cls.serialize_user(user)
+        permissions = await cls.resolve_user_permissions(session, user)
+        return cls.serialize_user(user, permissions=permissions)
 
     @staticmethod
     def _extract_sid_from_signed_access_token(raw_access_token: Optional[str]) -> Optional[str]:
@@ -270,6 +303,159 @@ class AuthService:
                 logger.info("Session revoked on logout (count=%d)", revoked_count)
 
         return LogoutResponse(ok=True, message="Sesi berhasil diakhiri.")
+
+    @classmethod
+    async def refresh_access_session(
+        cls,
+        session: AsyncSession,
+        raw_refresh_token: Optional[str],
+    ) -> RefreshCookieIssueResult:
+        """Validate stateful refresh token, detect token reuse, and rotate tokens atomically."""
+        if not raw_refresh_token or not raw_refresh_token.strip():
+            raise UnauthorizedException(
+                message="Refresh token tidak ditemukan.",
+                code="REFRESH_TOKEN_INVALID",
+            )
+
+        token_hash = hash_refresh_token(raw_refresh_token)
+        current_history, sesi = (
+            await SessionRepository.get_history_and_lock_session_by_token_hash(
+                session,
+                token_hash,
+            )
+        )
+        now_utc = datetime.now(timezone.utc)
+
+        if sesi is None:
+            raise UnauthorizedException(
+                message="Refresh token tidak valid.",
+                code="REFRESH_TOKEN_INVALID",
+            )
+
+        if sesi.revoked_at is not None:
+            if current_history is not None and current_history.rotated_at is not None:
+                logger.warning(
+                    "Security event: REFRESH_TOKEN_REUSE_DETECTED on revoked session_id=%s user_id=%d presented_generation=%d",
+                    sesi.session_id,
+                    sesi.pengguna_id,
+                    current_history.generation,
+                )
+            raise UnauthorizedException(
+                message="Refresh token telah dicabut dan tidak dapat digunakan lagi.",
+                code="REFRESH_TOKEN_REVOKED",
+            )
+
+        expires_at_utc = ensure_utc_datetime(sesi.expires_at)
+        if expires_at_utc <= now_utc:
+            raise UnauthorizedException(
+                message="Refresh token telah kedaluwarsa.",
+                code="REFRESH_TOKEN_EXPIRED",
+            )
+
+        is_reused_or_stale = (
+            sesi.refresh_token_hash != token_hash
+            or (
+                current_history is not None
+                and (
+                    current_history.rotated_at is not None
+                    or current_history.revoked_at is not None
+                    or current_history.generation != sesi.token_generation
+                )
+            )
+        )
+        if is_reused_or_stale:
+            await SessionRepository.revoke_session_family(
+                session,
+                sesi_id=sesi.id,
+                reason="REFRESH_TOKEN_REUSE",
+                now_utc=now_utc,
+            )
+            await session.commit()
+            logger.warning(
+                "Security event: REFRESH_TOKEN_REUSE_DETECTED session_id=%s user_id=%d presented_generation=%s active_generation=%d",
+                sesi.session_id,
+                sesi.pengguna_id,
+                current_history.generation if current_history is not None else "unknown",
+                sesi.token_generation,
+            )
+            raise UnauthorizedException(
+                message="Refresh token telah dicabut karena terdeteksi penggunaan ulang.",
+                code="REFRESH_TOKEN_REVOKED",
+            )
+
+        user = await UserRepository.get_by_id_with_profile(session, sesi.pengguna_id)
+        if user is None:
+            await SessionRepository.revoke_session_family(
+                session,
+                sesi_id=sesi.id,
+                reason="USER_NOT_FOUND",
+                now_utc=now_utc,
+            )
+            await session.commit()
+            raise UnauthorizedException(
+                message="Pengguna tidak ditemukan atau sesi tidak valid.",
+                code="UNAUTHENTICATED",
+            )
+
+        if not user.status_aktif:
+            await SessionRepository.revoke_session_family(
+                session,
+                sesi_id=sesi.id,
+                reason="ACCOUNT_INACTIVE",
+                now_utc=now_utc,
+            )
+            await session.commit()
+            logger.warning(
+                "Refresh blocked and session revoked for inactive user_id=%d session_id=%s",
+                user.id,
+                sesi.session_id,
+            )
+            raise ForbiddenException(
+                message="Akun Anda berstatus non-aktif. Hubungi Sekretariat DPM UMS.",
+                code="ACCOUNT_INACTIVE",
+            )
+
+        remaining_seconds = max(1, int((expires_at_utc - now_utc).total_seconds()))
+        configured_access_seconds = int(
+            timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES).total_seconds()
+        )
+        access_max_age = min(remaining_seconds, configured_access_seconds)
+        refresh_max_age = remaining_seconds
+
+        new_raw_refresh_token = secrets.token_urlsafe(48)
+        new_csrf_token = secrets.token_urlsafe(32)
+        await SessionRepository.rotate_refresh_token(
+            session,
+            sesi=sesi,
+            current_history=current_history,
+            new_token_hash=hash_refresh_token(new_raw_refresh_token),
+            now_utc=now_utc,
+        )
+        permissions = await cls.resolve_user_permissions(session, user)
+        await session.commit()
+
+        access_token = create_access_token(
+            subject=str(user.id),
+            claims={"sid": sesi.session_id, "role": user.peran.value},
+            expires_delta=timedelta(seconds=access_max_age),
+        )
+        logger.info(
+            "Refresh token rotated for session_id=%s user_id=%d generation=%d",
+            sesi.session_id,
+            user.id,
+            sesi.token_generation,
+        )
+        return RefreshCookieIssueResult(
+            response=RefreshResponse(
+                user=cls._build_user_summary(user, permissions=permissions),
+                message="Sesi berhasil diperbarui.",
+            ),
+            access_token=access_token,
+            refresh_token=new_raw_refresh_token,
+            csrf_token=new_csrf_token,
+            access_max_age=access_max_age,
+            refresh_max_age=refresh_max_age,
+        )
 
     @staticmethod
     async def verify_refresh_token(

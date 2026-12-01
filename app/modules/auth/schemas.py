@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import List, Optional
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
@@ -56,6 +56,7 @@ class AuthUserResponse(BaseModel):
     jabatan: Optional[str] = None
     fakultas: Optional[str] = None
     prodi: Optional[str] = None
+    permissions: List[str] = Field(default_factory=list)
 
 
 class LoginResponse(BaseModel):
@@ -69,6 +70,13 @@ class CurrentUserResponse(BaseModel):
     """Response schema for GET /api/v1/auth/me."""
 
     user: AuthUserResponse
+
+
+class RefreshResponse(BaseModel):
+    """Cookie-based refresh response without exposing tokens in JSON body."""
+
+    user: AuthUserResponse
+    message: str = "Sesi berhasil diperbarui."
 
 
 class LogoutResponse(BaseModel):

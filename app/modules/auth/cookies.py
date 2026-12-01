@@ -135,3 +135,8 @@ def validate_csrf_for_state_change(request: Request) -> None:
             message="Token CSRF tidak valid atau tidak ditemukan.",
             code="CSRF_VALIDATION_FAILED",
         )
+
+
+async def require_csrf(request: Request) -> None:
+    """FastAPI dependency enforcing Origin/Referer & Double-Submit CSRF verification."""
+    validate_csrf_for_state_change(request)

@@ -13,10 +13,19 @@ from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
 from app.core.health import root_health_router, v1_health_router
 from app.core.logging import get_logger, request_id_ctx, setup_logging, user_id_ctx
-from app.core.rate_limiter import RateLimitMiddleware, extract_client_ip
+from app.core.rate_limiter import (
+    RateLimitMiddleware,
+    default_rate_limiter,
+    extract_client_ip,
+)
 from app.core.security import validate_security_config
+from app.models.registry import register_all_models
 from app.models.session import engine
+from app.modules.aspirations import aspirations_router
 from app.modules.auth import auth_router
+from app.modules.users import users_router
+
+register_all_models()
 
 logger = get_logger(__name__)
 
@@ -96,6 +105,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     """Initialize core runtime resources on startup and dispose cleanly on shutdown."""
     setup_logging()
     validate_security_config()
+    default_rate_limiter.configure_from_settings()
     settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     logger.info(
         "Application startup complete (env=%s, api_prefix=%s)",
@@ -105,6 +115,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await default_rate_limiter.aclose()
         await engine.dispose()
         logger.info("Application shutdown complete; database engine disposed")
 
@@ -112,7 +123,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 def _build_api_v1_router() -> APIRouter:
     api_router = APIRouter(prefix=settings.API_V1_STR)
     api_router.include_router(v1_health_router)
+    api_router.include_router(aspirations_router)
     api_router.include_router(auth_router)
+    api_router.include_router(users_router)
     return api_router
 
 

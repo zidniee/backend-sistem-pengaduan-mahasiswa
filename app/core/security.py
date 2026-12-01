@@ -1,7 +1,9 @@
 from datetime import datetime, timedelta, timezone
 import hmac
+import ipaddress
+from urllib.parse import urlparse
 import uuid
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import jwt
 from pwdlib import PasswordHash
@@ -72,22 +74,96 @@ def constant_time_compare(value_a: str, value_b: str) -> bool:
     return hmac.compare_digest(value_a.encode("utf-8"), value_b.encode("utf-8"))
 
 
+_LOCAL_INSECURE_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+
+
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
+def _validate_production_cookie_domain(domain: str) -> Optional[str]:
+    cleaned = domain.strip()
+    if any(ch.isspace() for ch in cleaned):
+        return "COOKIE_DOMAIN tidak boleh mengandung spasi."
+    if "://" in cleaned or "/" in cleaned or ":" in cleaned or "*" in cleaned:
+        return "COOKIE_DOMAIN tidak boleh mengandung skema, path, port, atau wildcard '*'."
+    host_part = cleaned.lstrip(".")
+    if not host_part or host_part.lower() in _LOCAL_INSECURE_HOSTS or _is_ip_literal(host_part):
+        return "COOKIE_DOMAIN pada mode production harus berupa domain publik yang valid."
+    return None
+
+
+def _validate_production_cors_origins(origins: List[str]) -> Optional[str]:
+    if not origins:
+        return "CORS_ORIGINS tidak boleh kosong pada mode production."
+    for origin in origins:
+        candidate = (origin or "").strip()
+        if not candidate or candidate == "*":
+            return "CORS_ORIGINS tidak boleh kosong atau berisi wildcard '*' pada mode production."
+        parsed = urlparse(candidate)
+        hostname = (parsed.hostname or "").lower()
+        if (
+            parsed.scheme.lower() != "https"
+            or not hostname
+            or hostname in _LOCAL_INSECURE_HOSTS
+            or (parsed.path not in ("", "/"))
+            or parsed.query
+            or parsed.fragment
+        ):
+            return "Seluruh CORS_ORIGINS pada mode production wajib memakai HTTPS domain resmi (bukan localhost/HTTP)."
+    return None
+
+
 def validate_security_config() -> None:
-    """Validate SECRET_KEY strength; fail fast in production if weak or placeholder."""
+    """Validate security configuration at startup; fail fast in production on unsafe settings."""
     secret = (settings.SECRET_KEY or "").strip()
-    is_weak = secret in _PLACEHOLDER_SECRETS or len(secret) < _MIN_SECRET_KEY_LENGTH
-    if not is_weak:
+    is_weak_secret = secret in _PLACEHOLDER_SECRETS or len(secret) < _MIN_SECRET_KEY_LENGTH
+    is_production = settings.APP_ENV.strip().lower() == "production"
+
+    if not is_production:
+        if is_weak_secret:
+            logger.warning(
+                "SECRET_KEY menggunakan nilai pengembangan atau panjang kurang dari %d karakter; ganti sebelum production.",
+                _MIN_SECRET_KEY_LENGTH,
+            )
         return
 
-    if settings.APP_ENV.strip().lower() == "production":
-        raise RuntimeError(
+    errors: List[str] = []
+    if is_weak_secret:
+        errors.append(
             f"SECRET_KEY wajib dikonfigurasi minimal {_MIN_SECRET_KEY_LENGTH} karakter acak yang aman pada mode production."
         )
+    if settings.DEBUG:
+        errors.append("DEBUG wajib bernilai False pada mode production.")
+    if settings.COOKIE_SECURE is False:
+        errors.append("COOKIE_SECURE tidak boleh bernilai False pada mode production.")
+    if settings.COOKIE_DOMAIN:
+        domain_err = _validate_production_cookie_domain(settings.COOKIE_DOMAIN)
+        if domain_err:
+            errors.append(domain_err)
 
-    logger.warning(
-        "SECRET_KEY menggunakan nilai pengembangan atau panjang kurang dari %d karakter; ganti sebelum production.",
-        _MIN_SECRET_KEY_LENGTH,
-    )
+    cors_err = _validate_production_cors_origins(list(settings.CORS_ORIGINS or []))
+    if cors_err:
+        errors.append(cors_err)
+
+    if not settings.RATE_LIMIT_ENABLED:
+        errors.append("RATE_LIMIT_ENABLED wajib bernilai True pada mode production.")
+    if settings.RATE_LIMIT_FAIL_OPEN:
+        errors.append("RATE_LIMIT_FAIL_OPEN tidak diperbolehkan bernilai True pada mode production.")
+
+    if settings.REDIS_URL:
+        parsed_redis = urlparse(settings.REDIS_URL.strip())
+        if parsed_redis.scheme.lower() not in {"redis", "rediss", "unix"} or (
+            parsed_redis.scheme.lower() != "unix" and not parsed_redis.hostname
+        ):
+            errors.append("REDIS_URL harus menggunakan skema redis://, rediss://, atau unix:// yang valid.")
+
+    if errors:
+        raise RuntimeError("Konfigurasi keamanan production tidak valid: " + "; ".join(errors))
 
 
 def create_access_token(

@@ -6,9 +6,8 @@ from fastapi import Depends, Request
 from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
 from app.core.exceptions import ForbiddenException
@@ -16,7 +15,7 @@ from app.core.rate_limiter import default_rate_limiter
 from app.core.security import create_access_token, decode_access_token, hash_password
 from app.main import create_app
 from app.models import Pengguna, PeranPengguna, Permission, Role, RolePermission
-from app.models.base import register_mysql_utc_listener
+import app.models.session as db_session_mod
 from app.modules.auth.dependencies import CurrentUser
 from app.modules.rbac import (
     DEFAULT_ROLE_PERMISSION_MATRIX,
@@ -29,25 +28,17 @@ from app.modules.rbac import (
 from app.modules.rbac.service import AuthorizationContext
 from app.modules.users.repository import UserRepository
 
+pytestmark = pytest.mark.usefixtures("seeded_test_db")
+
 
 def _reset_limiter_sync() -> None:
     asyncio.run(default_rate_limiter.reset())
 
 
 async def _run_isolated_db(coro_fn):
-    """Execute DB operations using an isolated NullPool engine outside TestClient's loop."""
-    local_engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
-    register_mysql_utc_listener(local_engine.sync_engine)
-    session_factory = async_sessionmaker(
-        bind=local_engine,
-        class_=AsyncSession,
-        expire_on_commit=False,
-    )
-    try:
-        async with session_factory() as session:
-            return await coro_fn(session)
-    finally:
-        await local_engine.dispose()
+    """Execute DB operations against the centralized isolated test DB."""
+    async with db_session_mod.AsyncSessionLocal() as session:
+        return await coro_fn(session)
 
 
 def _create_temp_user(

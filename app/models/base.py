@@ -4,13 +4,13 @@ from typing import Any, Dict, Optional
 
 import sqlalchemy as sa
 from sqlalchemy import DateTime, Engine, event, func
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 MYSQL_TABLE_OPTS: Dict[str, str] = {
     "mysql_engine": "InnoDB",
     "mysql_charset": "utf8mb4",
     "mysql_collate": "utf8mb4_unicode_ci",
 }
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 def mysql_enum(enum_cls: type[enum.Enum], **kwargs: Any) -> sa.Enum:
@@ -35,7 +35,7 @@ def register_mysql_utc_listener(sync_engine: Engine) -> None:
 
 
 class Base(DeclarativeBase):
-    """Base declarative class for all SQLAlchemy 2.0 models."""
+    """Base declarative class for all SQLAlchemy 2.x ORM models."""
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert model attributes to a standard python dictionary."""

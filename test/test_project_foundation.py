@@ -202,6 +202,11 @@ def test_security_hashing_jwt_and_production_secret_validation(
 
     monkeypatch.setattr(settings, "APP_ENV", "production")
     monkeypatch.setattr(settings, "SECRET_KEY", "short-weak-key")
+    monkeypatch.setattr(settings, "DEBUG", False)
+    monkeypatch.setattr(settings, "COOKIE_SECURE", True)
+    monkeypatch.setattr(settings, "CORS_ORIGINS", ["https://dpm.ums.ac.id"])
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+    monkeypatch.setattr(settings, "RATE_LIMIT_FAIL_OPEN", False)
     with pytest.raises(RuntimeError):
         validate_security_config()
 

@@ -6,8 +6,7 @@ from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import NullPool
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.exceptions import UnauthorizedException
@@ -15,9 +14,11 @@ from app.core.rate_limiter import default_rate_limiter
 from app.core.security import create_access_token, decode_access_token, hash_password
 from app.main import create_app
 from app.models import Pengguna, PeranPengguna, SesiPengguna
-from app.models.base import register_mysql_utc_listener
+import app.models.session as db_session_mod
 from app.modules.auth.service import AuthService
 from app.modules.users.repository import UserRepository
+
+pytestmark = pytest.mark.usefixtures("seeded_test_db")
 
 
 def _reset_limiter_sync() -> None:
@@ -25,19 +26,9 @@ def _reset_limiter_sync() -> None:
 
 
 async def _run_isolated_db(coro_fn):
-    """Execute DB test operations using an isolated NullPool engine outside TestClient's loop."""
-    local_engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
-    register_mysql_utc_listener(local_engine.sync_engine)
-    session_factory = async_sessionmaker(
-        bind=local_engine,
-        class_=AsyncSession,
-        expire_on_commit=False,
-    )
-    try:
-        async with session_factory() as session:
-            return await coro_fn(session)
-    finally:
-        await local_engine.dispose()
+    """Execute DB test operations against the centralized isolated test DB."""
+    async with db_session_mod.AsyncSessionLocal() as session:
+        return await coro_fn(session)
 
 
 def _extract_cookie_value(set_cookie_headers: list[str], cookie_name: str) -> str:
@@ -102,6 +93,11 @@ def test_me_valid_cookie_reflects_live_db_role_and_rejects_bearer_only() -> None
             assert set(me_body.keys()) == {"user"}
             assert me_body["user"]["id"] == user_id
             assert me_body["user"]["role"] == "anggota"
+            assert me_body["user"]["permissions"] == [
+                "aspiration.create",
+                "aspiration.update",
+                "case.view_own",
+            ]
             assert "kata_sandi" not in json.dumps(me_body)
             assert "access_token" not in json.dumps(me_body)
 
@@ -118,6 +114,9 @@ def test_me_valid_cookie_reflects_live_db_role_and_rejects_bearer_only() -> None
             me_updated = client.get("/api/v1/auth/me")
             assert me_updated.status_code == 200
             assert me_updated.json()["user"]["role"] == "koordinator"
+            assert "dashboard.view" in me_updated.json()["user"]["permissions"]
+            assert "aspiration.assign" in me_updated.json()["user"]["permissions"]
+            assert "user.manage" not in me_updated.json()["user"]["permissions"]
 
             # 3. Single auth method: Bearer header without cookie must be rejected
             client.cookies.clear()
@@ -398,8 +397,11 @@ def test_cookie_security_flags_domain_samesite_and_cors_credentials(
     try:
         monkeypatch.setattr(settings, "APP_ENV", "production")
         monkeypatch.setattr(settings, "SECRET_KEY", "ProductionTestSecretKeyWithAtLeast32Chars!")
+        monkeypatch.setattr(settings, "DEBUG", False)
+        monkeypatch.setattr(settings, "COOKIE_SECURE", True)
         monkeypatch.setattr(settings, "COOKIE_SAMESITE", "none")
         monkeypatch.setattr(settings, "COOKIE_DOMAIN", "dpm.ums.ac.id")
+        monkeypatch.setattr(settings, "CORS_ORIGINS", ["https://dpm.ums.ac.id"])
 
         application = create_app()
         with TestClient(application) as client:
@@ -407,13 +409,13 @@ def test_cookie_security_flags_domain_samesite_and_cors_credentials(
             preflight = client.options(
                 "/api/v1/auth/logout",
                 headers={
-                    "Origin": "http://localhost:3000",
+                    "Origin": "https://dpm.ums.ac.id",
                     "Access-Control-Request-Method": "POST",
                     "Access-Control-Request-Headers": "Content-Type, X-CSRF-Token",
                 },
             )
             assert preflight.status_code == 200
-            assert preflight.headers.get("access-control-allow-origin") == "http://localhost:3000"
+            assert preflight.headers.get("access-control-allow-origin") == "https://dpm.ums.ac.id"
             assert preflight.headers.get("access-control-allow-credentials") == "true"
 
             # 2. Login issues Secure, SameSite=none, Domain=dpm.ums.ac.id
@@ -443,7 +445,7 @@ def test_cookie_security_flags_domain_samesite_and_cors_credentials(
                 "/api/v1/auth/logout",
                 headers={
                     settings.CSRF_HEADER_NAME: csrf_token,
-                    "Origin": "http://localhost:3000",
+                    "Origin": "https://dpm.ums.ac.id",
                 },
             )
             assert logout_res.status_code == 200

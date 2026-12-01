@@ -47,11 +47,15 @@ if database_url:
 target_metadata = None
 
 try:
-    from app.models import Base
+    from app.models.base import Base
+    from app.models.registry import register_all_models
+
+    register_all_models()
     target_metadata = Base.metadata
 except ImportError:
     try:
-        from app.database import Base
+        from app.models import Base
+
         target_metadata = Base.metadata
     except ImportError:
         target_metadata = None
