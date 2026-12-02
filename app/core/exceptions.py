@@ -126,6 +126,23 @@ class ConflictException(AppException):
         )
 
 
+class GoneException(AppException):
+    """HTTP 410: Resource or access token has permanently expired (e.g. access code > 30d post-Selesai)."""
+
+    def __init__(
+        self,
+        message: str = "Akses terhadap sumber daya ini telah kedaluwarsa.",
+        code: str = "GONE",
+        details: Optional[Any] = None,
+    ):
+        super().__init__(
+            message=message,
+            status_code=status.HTTP_410_GONE,
+            code=code,
+            details=details,
+        )
+
+
 class ValidationException(AppException):
     """HTTP 422: Custom business validation failures."""
 
@@ -248,6 +265,7 @@ _HTTP_STATUS_CODE_MAP: Dict[int, tuple[str, str]] = {
     status.HTTP_404_NOT_FOUND: ("ROUTE_NOT_FOUND", "Endpoint atau sumber daya tidak ditemukan."),
     status.HTTP_405_METHOD_NOT_ALLOWED: ("METHOD_NOT_ALLOWED", "Metode HTTP tidak diizinkan."),
     status.HTTP_409_CONFLICT: ("CONFLICT", "Terjadi konflik data."),
+    status.HTTP_410_GONE: ("GONE", "Akses terhadap sumber daya telah kedaluwarsa."),
     status.HTTP_413_CONTENT_TOO_LARGE: ("PAYLOAD_TOO_LARGE", "Ukuran permintaan melebihi batas."),
     status.HTTP_415_UNSUPPORTED_MEDIA_TYPE: ("UNSUPPORTED_MEDIA_TYPE", "Tipe media tidak didukung."),
     status.HTTP_429_TOO_MANY_REQUESTS: ("RATE_LIMIT_EXCEEDED", "Terlalu banyak permintaan."),

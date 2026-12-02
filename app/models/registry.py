@@ -10,6 +10,7 @@ from importlib import import_module
 from types import ModuleType
 
 MODEL_MODULES: tuple[str, ...] = (
+    "app.modules.master.models",
     "app.modules.users.models",
     "app.modules.auth.models",
     "app.modules.rbac.models",

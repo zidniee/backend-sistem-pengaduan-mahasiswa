@@ -16,8 +16,12 @@ class PermissionCode(str, enum.Enum):
     DASHBOARD_VIEW = "dashboard.view"
     ADVOCACY_MANAGE = "advocacy.manage"
     REPORT_EXPORT = "report.export"
-    # Defined in permission catalog without default grants until planned & approved
     USER_MANAGE = "user.manage"
+    # Master data management permissions (Phase 2.2.0 — exclusive to super_admin)
+    MASTER_FAKULTAS_MANAGE = "master.fakultas.manage"
+    MASTER_PRODI_MANAGE = "master.prodi.manage"
+    MASTER_LOKASI_MANAGE = "master.lokasi.manage"
+    MASTER_KATEGORI_MANAGE = "master.kategori.manage"
 
 
 def normalize_permission_code(permission: Union[PermissionCode, str]) -> str:

@@ -7,6 +7,7 @@ if TYPE_CHECKING:
         KetersediaanPengurus,
         Pengguna,
         PeranPengguna,
+        ProfilMahasiswa,
         ProfilPengurus,
     )
     from app.modules.users.repository import UserRepository
@@ -31,6 +32,7 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "Pengguna": ("app.modules.users.models", "Pengguna"),
     "PeranPengguna": ("app.modules.users.models", "PeranPengguna"),
     "ProfilPengurus": ("app.modules.users.models", "ProfilPengurus"),
+    "ProfilMahasiswa": ("app.modules.users.models", "ProfilMahasiswa"),
     "UserRepository": ("app.modules.users.repository", "UserRepository"),
     "users_router": ("app.modules.users.router", "router"),
     "UserManagementService": ("app.modules.users.service", "UserManagementService"),

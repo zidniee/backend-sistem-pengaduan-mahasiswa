@@ -1186,6 +1186,10 @@ def test_auth06_security_route_inventory_log_redaction_and_rate_limit_spoof(
         "/health",
         "/api/v1/health",
         "/api/v1/meta/categories",
+        "/api/v1/public/aspirations",
+        "/api/v1/public/aspirations/track",
+        "/api/v1/my/aspirations",
+        "/api/v1/my/aspirations/{aspiration_id}",
         "/api/v1/auth/login",
         "/api/v1/auth/refresh",
         "/api/v1/auth/me",
@@ -1200,11 +1204,21 @@ def test_auth06_security_route_inventory_log_redaction_and_rate_limit_spoof(
 
     # Confirm all /api/v1/users* routes depend on RBAC + mutations depend on require_csrf,
     # /api/v1/meta/categories is GET-only public metadata,
-    # and /api/v1/auth/me enforces CurrentUser dependency.
+    # /api/v1/public/aspirations POST enforces rate_limit + require_csrf,
+    # /api/v1/public/aspirations/track POST enforces rate_limit,
+    # and /api/v1/auth/me & /api/v1/my/aspirations* enforce CurrentUser dependency.
     for (methods, path), route in route_map.items():
         dep_calls = [str(d.call) for d in route.dependant.dependencies]
         if path == "/api/v1/meta/categories":
             assert methods == ("GET",), f"Unexpected HTTP methods on {path}: {methods}"
+        elif path == "/api/v1/public/aspirations" and "POST" in methods:
+            assert any("rate_limit" in s for s in dep_calls), f"Missing rate_limit on POST {path}"
+            assert any("require_csrf" in s for s in dep_calls), f"Missing require_csrf on POST {path}"
+        elif path == "/api/v1/public/aspirations/track":
+            assert methods == ("POST",), f"Unexpected HTTP methods on {path}: {methods}"
+            assert any("rate_limit" in s for s in dep_calls), f"Missing rate_limit on {path}"
+        elif path.startswith("/api/v1/my/aspirations"):
+            assert any("get_current_user" in s for s in dep_calls), f"Missing get_current_user on {path}"
         elif path.startswith("/api/v1/users"):
             assert any("_dependency" in s for s in dep_calls), f"Missing RBAC dependency on {path}"
             if any(m in methods for m in ("POST", "PUT", "PATCH", "DELETE")):

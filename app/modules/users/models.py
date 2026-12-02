@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from app.modules.aspirations.models import Aspirasi
     from app.modules.auth.models import SesiPengguna
     from app.modules.classification.models import RiwayatValidasiKlasifikasi
+    from app.modules.master.models import Fakultas, ProgramStudi
     from app.modules.rbac.models import Role
     from app.modules.workflow.models import RiwayatPenugasan, RiwayatStatus
 
@@ -28,9 +29,11 @@ class PeranPengguna(str, enum.Enum):
     MAHASISWA = "mahasiswa"
     ANGGOTA = "anggota"
     KOORDINATOR = "koordinator"
+    SUPER_ADMIN = "super_admin"
 
 
 ROLE_LABELS: dict[PeranPengguna, str] = {
+    PeranPengguna.SUPER_ADMIN: "Admin Super — Pengelola Master Data & Akun",
     PeranPengguna.KOORDINATOR: "Ketua Komisi I — Advokasi & Pengawasan",
     PeranPengguna.ANGGOTA: "Anggota Komisi I — Advokasi & Pengawasan",
     PeranPengguna.MAHASISWA: "Mahasiswa UMS",
@@ -81,6 +84,12 @@ class Pengguna(Base, TimestampMixin, SoftDeleteMixin):
     # Relationships
     profil_pengurus: Mapped[Optional["ProfilPengurus"]] = relationship(
         "ProfilPengurus",
+        back_populates="pengguna",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+    profil_mahasiswa: Mapped[Optional["ProfilMahasiswa"]] = relationship(
+        "ProfilMahasiswa",
         back_populates="pengguna",
         uselist=False,
         cascade="all, delete-orphan",
@@ -170,4 +179,59 @@ class ProfilPengurus(Base, TimestampMixin, SoftDeleteMixin):
     pengguna: Mapped["Pengguna"] = relationship(
         "Pengguna",
         back_populates="profil_pengurus",
+    )
+
+
+class ProfilMahasiswa(Base, TimestampMixin, SoftDeleteMixin):
+    """Student identity profile for authenticated aspiration auto-fill (1:1 with pengguna)."""
+
+    __tablename__ = "profil_mahasiswa"
+    __table_args__ = (
+        Index("idx_profil_mhs_fakultas_prodi", "fakultas_id", "program_studi_id"),
+        MYSQL_TABLE_OPTS,
+    )
+
+    pengguna_id: Mapped[int] = mapped_column(
+        INTEGER(unsigned=True),
+        ForeignKey(
+            "pengguna.id",
+            name="fk_profil_mhs_pengguna",
+            ondelete="CASCADE",
+            onupdate="CASCADE",
+        ),
+        primary_key=True,
+    )
+    fakultas_id: Mapped[Optional[int]] = mapped_column(
+        INTEGER(unsigned=True),
+        ForeignKey(
+            "fakultas.id",
+            name="fk_profil_mhs_fakultas",
+            ondelete="RESTRICT",
+            onupdate="CASCADE",
+        ),
+        nullable=True,
+    )
+    program_studi_id: Mapped[Optional[int]] = mapped_column(
+        INTEGER(unsigned=True),
+        ForeignKey(
+            "program_studi.id",
+            name="fk_profil_mhs_prodi",
+            ondelete="RESTRICT",
+            onupdate="CASCADE",
+        ),
+        nullable=True,
+    )
+    nomor_whatsapp: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+
+    pengguna: Mapped["Pengguna"] = relationship(
+        "Pengguna",
+        back_populates="profil_mahasiswa",
+    )
+    fakultas: Mapped[Optional["Fakultas"]] = relationship(
+        "Fakultas",
+        back_populates="profil_mahasiswa_list",
+    )
+    program_studi: Mapped[Optional["ProgramStudi"]] = relationship(
+        "ProgramStudi",
+        back_populates="profil_mahasiswa_list",
     )

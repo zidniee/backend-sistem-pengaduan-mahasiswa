@@ -3,11 +3,11 @@
 
 | Properti Dokumen | Nilai |
 | :--- | :--- |
-| **Versi Dokumen** | `1.1` |
+| **Versi Dokumen** | `1.2` |
 | **Tanggal** | `2026-12-01` |
-| **Status Dokumen** | Resmi — Baseline Phase 1.1 (Berdasarkan Implementasi Aktual `Foundation`–`AUTH-07` + Keputusan Phase 0) |
+| **Status Dokumen** | Resmi — Baseline Phase 2.2.0 (Implementasi Aktual `Foundation`–`Phase 2.1` + Finalisasi Business Rules Phase 2.2.0) |
 | **Organisasi Pemilik** | Dewan Perwakilan Mahasiswa (DPM) Universitas Muhammadiyah Surakarta — Komisi I (Advokasi dan Pengawasan) |
-| **Dokumen Terkait** | [Arsitektur Teknis](./architecture.md) · [Kontrak API Resmi](./api-contract.md) · [Blueprint Historis Awal](../requirement_api.md) · [Indeks Laporan AUTH](./README.md) |
+| **Dokumen Terkait** | [Business Rules](./business-rules.md) · [Arsitektur Teknis](./architecture.md) · [Kontrak API Resmi](./api-contract.md) · [Blueprint Historis Awal](../requirement_api.md) · [Indeks Laporan AUTH](./README.md) |
 
 > [!IMPORTANT]
 > **Konvensi Status Implementasi & Pemisahan Lapisan:** Seluruh kebutuhan dalam dokumen ini memisahkan status **Backend** dan **Frontend** secara eksplisit (`Backend: [...]` · `Frontend: [...]`) agar tidak ada pencampuran antara fitur backend yang sudah aktif dan prototipe antarmuka:
@@ -34,10 +34,10 @@ Hingga saat ini, fondasi proyek backend, skema database lengkap, dan seluruh lap
 4. Menegakkan keamanan akses berbasis **HttpOnly Cookie**, **CSRF protection**, **RBAC berbasis database**, dan **object-level ownership** guna mencegah kebocoran data sensitif mahasiswa serta penyalahgunaan kewenangan.
 
 ### 1.3 Ruang Lingkup
-- **Sudah Terealisasi di Backend (`[Implemented]`):** Fondasi aplikasi FastAPI, koneksi MySQL async UTC, skema 20 tabel ORM + 5 migrasi Alembic, seeder awal idempoten, autentikasi cookie `HttpOnly`, sesi stateful & rotasi refresh token dengan deteksi reuse, CSRF double-submit + Origin/Referer, RBAC berbasis database, manajemen akun administratif (`/api/v1/users*`), rate limiter Redis 3 dimensi fail-closed, dan validasi konfigurasi production.
-- **Tersedia sebagai Prototipe Frontend (`[Frontend Prototype]`):** Seluruh layar Portal Publik (termasuk `/aspirasi/kirim`, `/aspirasi/lacak`, `/aspirasi/progres`, `/aspirasi/statistik`) dan Dashboard Internal (`/dashboard/*`) beserta route API in-memory Next.js (`/api/public/*`, `/api/dashboard/*`).
-- **Direncanakan pada Pengembangan Backend Berikutnya (`[Planned]`):** Seluruh API publik aspirasi, upload & unduhan privat lampiran, modul inferensi ML Linear SVM + TF-IDF, validasi HITL, workflow kasus & penugasan PIC, log audiensi, bank isu, agenda parlemen, agregasi dashboard, ekspor laporan PDF/XLSX/CSV, dan survei kepuasan mahasiswa.
-- **Di Luar Cakupan Rilis Inti Awal:** Halaman informasi statis kelembagaan pada portal publik (`/profil`, `/keanggotaan`, `/dokumen`, `/publikasi`, `/kontak`) tetap statis pada tahap integrasi sistem aspirasi utama kecuali diputuskan lain pada keputusan terbuka.
+- **Sudah Terealisasi di Backend (`[Implemented]`):** Fondasi aplikasi FastAPI, koneksi MySQL async UTC, skema 20 tabel ORM + 5 migrasi Alembic, registrasi ORM anti-circular-import (`app/models/registry.py`), infrastruktur testing terisolasi (`pytest.ini`, `test/conftest.py`, `test/db_guard.py`, `66/66` test lulus), seeder awal idempoten, autentikasi cookie `HttpOnly`, sesi stateful & rotasi refresh token dengan deteksi reuse, CSRF double-submit + Origin/Referer, RBAC berbasis database, manajemen akun administratif (`/api/v1/users*`), endpoint metadata publik kategori (`GET /api/v1/meta/categories`), rate limiter Redis 3 dimensi fail-closed, dan validasi konfigurasi production.
+- **Tersedia sebagai Prototipe Frontend (`[Frontend Prototype]`):** Seluruh layar Portal Publik (termasuk `/aspirasi/kirim`, `/aspirasi/lacak`, `/aspirasi/progres`, `/aspirasi/statistik`) dan Dashboard Internal (`/dashboard/*`) beserta route API in-memory Next.js (`/api/public/*`, `/api/dashboard/*`). *(UI frontend bersifat template prototipe, bukan sumber kebenaran akhir aturan bisnis maupun master data.)*
+- **Direncanakan pada Pengembangan Backend Berikutnya (`[Planned]`):** Peran `super_admin` & CRUD master data (`fakultas`, `program_studi`, `lokasi_kejadian`, `kategori`, `unit_tujuan` `PROPOSED`), profil identitas mahasiswa untuk auto-fill login, API pengajuan aspirasi publik (tanpa input kategori mahasiswa, 3 model pengiriman, CAPTCHA Cloudflare Turnstile, upload lampiran privat), pelacakan 2 faktor (tiket + kode akses rahasia hash), publikasi *workflow tracking* (`is_publik = true`), modul inferensi ML Linear SVM + TF-IDF + pemrosesan ulang, validasi HITL, workflow kasus & penugasan PIC, log audiensi, bank isu, agregasi dashboard, ekspor laporan PDF/XLSX/CSV, dan survei kepuasan mahasiswa.
+- **Di Luar Cakupan Rilis Inti Awal (`OPEN-05`):** Halaman informasi statis kelembagaan pada portal publik (`/profil`, `/keanggotaan`, `/dokumen`, `/publikasi`, `/kontak`) tetap statis pada tahap integrasi sistem aspirasi utama dan masuk backlog opsional pasca modul advokasi & ML selesai.
 
 ### 1.4 Istilah dan Definisi
 
@@ -72,16 +72,17 @@ Platform terdiri atas dua permukaan terpadu yang berbagi kontrak otorisasi dan s
 
 ### 3.1 Profil Aktor Sistem
 
-| Aktor | Role Teknis (`pengguna.peran`) | Deskripsi & Peran Bisnis | Area Akses Utama |
-| :--- | :--- | :--- | :--- |
-| **Publik (Tamu / Tanpa Login)** | *(Tidak terautentikasi)* | Pengunjung portal atau mahasiswa yang mengirim aspirasi secara anonim maupun melacak kode tiket publik. | Portal publik (`/`, `/aspirasi/kirim`, `/aspirasi/lacak`, `/aspirasi/progres`, `/aspirasi/statistik`), endpoint publik yang direncanakan. |
-| **Mahasiswa UMS** | `mahasiswa` | Mahasiswa terautentikasi yang dapat mengirim aspirasi teridentifikasi atas akunnya, melacak tiket, dan mengakses portal publik. Tidak memiliki akses ke dashboard internal. | Portal publik + endpoint auth pribadi (`/api/v1/auth/*`). |
-| **Anggota Komisi I** | `anggota` | Pengurus Komisi I yang bertugas menindaklanjuti kasus yang secara eksplisit ditugaskan kepadanya (*object-level ownership*). | Ruang kerja terbatas `/dashboard/kasus`, `/dashboard/kasus/[id]`, `/dashboard/panduan`, `/dashboard/akun`. |
-| **Ketua Komisi I (Koordinator)** | `koordinator` | Pimpinan Komisi I yang memegang kewenangan operasional penuh: melihat seluruh aspirasi, memverifikasi intake, memvalidasi/mengoreksi ML, mempromosikan kasus, menugaskan PIC, mengubah prioritas/eskalasi, menutup kasus, mengelola audiensi/bank isu, melihat analitik tim, dan mengekspor laporan. | Seluruh modul `/dashboard/*` (kecuali operasi manajemen akun jika `user.manage` tidak diberikan). |
+| Aktor | Role Teknis (`pengguna.peran`) | Status | Deskripsi & Peran Bisnis | Area Akses Utama |
+| :--- | :--- | :---: | :--- | :--- |
+| **Publik (Tamu / Tanpa Login)** | *(Tidak terautentikasi)* | `[Implemented]` *(Portal)* / `[Planned]` *(API Publik)* | Pengunjung portal atau mahasiswa yang mengirim aspirasi (mode Anonim atau Non-Anonim Tanpa Login), melacak tiket menggunakan **Nomor Tiket + Kode Akses Rahasia**, dan melihat publikasi *workflow tracking* Komisi (`is_publik = true`). | Portal publik (`/`, `/aspirasi/*`), `GET /api/v1/meta/categories` (`[Implemented]`), endpoint publik target (`[Planned]`). |
+| **Mahasiswa UMS** | `mahasiswa` | `[Implemented]` *(Auth/RBAC)* / `[Planned]` *(Riwayat Aspirasi)* | Mahasiswa terautentikasi yang mengirim aspirasi dengan **auto-fill identitas** dari profil pendaftaran (mode Non-Anonim Dengan Login maupun Anonim terhubung akun) dan memantau riwayat aspirasinya secara permanen. Tidak memiliki akses dashboard internal. | Portal publik + `/api/v1/auth/*` + riwayat akun pribadi `[Planned]`. |
+| **Anggota Komisi I** | `anggota` | `[Implemented]` *(Auth/RBAC)* / `[Planned]` *(Kasus)* | Pengurus Komisi I yang menindaklanjuti kasus yang secara eksplisit ditugaskan kepadanya (*object-level ownership*). Berwenang mengakses kontak sukarela (email/WA) pelapor anonim **khusus pada kasus yang menjadi tanggung jawabnya** untuk konfirmasi tindak lanjut. | Ruang kerja terbatas `/dashboard/kasus`, `/dashboard/kasus/[id]`, `/dashboard/panduan`, `/dashboard/akun`. |
+| **Ketua Komisi I (Koordinator)** | `koordinator` | `[Implemented]` *(Auth/RBAC)* / `[Planned]` *(Operasional)* | Pimpinan Komisi I yang memegang kewenangan operasional penuh: melihat seluruh aspirasi, memverifikasi intake, mengendalikan publikasi (`is_publik`), memvalidasi/mengoreksi ML, mempromosikan kasus, menugaskan PIC, mengubah prioritas/eskalasi, menutup kasus, mengakses kontak tindak lanjut sesuai kewenangan, mengelola audiensi/bank isu, melihat analitik tim, dan mengekspor laporan. **Tidak** mengelola master data sistem. | Seluruh modul operasional `/dashboard/*`. |
+| **Admin Super** | `super_admin` | **`[Target — Tahap 3]`** *(Keputusan Bisnis `DECIDED`, Skema RBAC `PROPOSED`)* | Administrator sistem yang memegang kewenangan eksklusif pengelolaan seluruh **Master Data** (`fakultas`, `program_studi`, `lokasi_kejadian`, `kategori`, `unit_tujuan` `PROPOSED`) serta diarahkan sebagai pemegang izin **`user.manage`** (pemisahan tugas dari operasional Komisi I). | Panel/endpoint manajemen akun (`/api/v1/users*`) & manajemen master data (`/api/v1/admin/meta/*` `[Planned]`). |
 
-> [!CAUTION]
-> **Status Kewenangan `user.manage` (Keputusan Terbuka):**
-> Sesuai keputusan Phase 0 dan implementasi aktual pada `app/modules/rbac/policies.py` serta migrasi `59f289631b3a`, permission `user.manage` didefinisikan di katalog RBAC dengan **0 default grant** (tidak diberikan kepada `koordinator`, `anggota`, maupun `mahasiswa`). Penetapan aktor resmi pemegang hak kelola akun pengguna (apakah diberikan kepada `koordinator`, role baru seperti Sekretariat/Super Admin, atau tetap dikelola lewat skrip/DB) **masih berstatus Keputusan Terbuka**.
+> [!IMPORTANT]
+> **Status Aktual vs Target Kewenangan `user.manage` & `super_admin`:**
+> Pada implementasi database dan RBAC **aktual saat ini** (`app/modules/rbac/policies.py` & migrasi `59f289631b3a`), baru tersedia `3` role (`mahasiswa`, `anggota`, `koordinator`) dan `user.manage` masih bernilai **0 default grant**. Sesuai keputusan Phase 2.2.0 (`DECIDED` kebutuhan bisnis, `PROPOSED` desain skema Tahap 3), pengelolaan master data dan `user.manage` diarahkan eksklusif kepada peran ke-4 **`super_admin`** — perubahan enum & migrasi RBAC akan direncanakan secara terkontrol pada Tahap 3 tanpa memutus sistem saat ini.
 
 ### 3.2 Matriks Permission & Role (Skema & Engine RBAC `[Implemented]` — Kebijakan Akses Target Modul Bisnis `[Planned]`)
 
@@ -111,12 +112,14 @@ Pemisahan tegas antara komponen yang sudah berjalan dan yang masih dalam pengemb
 
 | Fase | Lingkup Pekerjaan | Status Aktual | Bukti di Repository |
 | :--- | :--- | :--- | :--- |
-| **Fondasi & `AUTH-01`–`AUTH-07`** | Entry point FastAPI, config env, MySQL UTC, Alembic (`5` migrasi, `20` tabel ORM), seeder awal, logging JSON, error handler, health check, login/logout/me cookie `HttpOnly`, refresh token rotation + reuse detection, CSRF double-submit, RBAC live DB, User Management API, Redis rate limiter 3 dimensi fail-closed, production config check, integrasi auth Next.js BFF + `authGuard`. | **`[Implemented]`** (untuk layer backend foundation, auth, RBAC, users & FE auth integration) | `app/main.py`, `app/core/*`, `app/models/*`, `app/modules/{auth,rbac,users}/*`, `alembic/versions/*`, frontend `src/features/auth/*` & `authGuard.ts` |
-| **UI & API In-Memory Portal Aspirasi & Dashboard** | Halaman `/aspirasi/*` dan `/dashboard/*` beserta 14 route handler prototipe (`/api/public/*` dan `/api/dashboard/*` berbasis store memori + validasi sesi & CSRF ke FastAPI). | **`[Frontend Prototype]`** | Frontend `src/app/(public)/*`, `src/app/dashboard/*`, `src/app/api/{public,dashboard}/*` |
-| **Fase Lanjutan — Modul Bisnis Backend (`Aspirations`, `ML`, `Classification`, `Workflow`, `Advocacy`, `Dashboard`, `Reports`)** | Endpoint `/api/v1/meta/*`, `/api/v1/public/aspirations*`, `/api/v1/dashboard/*`, penyimpanan lampiran privat biner, inferensi Linear SVM + TF-IDF in-process, engine KPI/SLA, ekspor PDF/XLSX/CSV Python, dan migrasi panggilan frontend dari in-memory ke `/api/v1/*`. | **`[Planned]`** | Baru tersedia model ORM (`aspirations`, `classification`, `workflow`, `advocacy`) dan folder/file placeholder kosong (`ml/`, `dashboard/`, router/schema kosong) |
+| **Fondasi, `AUTH-01`–`AUTH-07` & Phase 2.0.1** | Entry point FastAPI, config env, MySQL UTC, Alembic (`5` migrasi, `20` tabel ORM), resolusi circular import `app/models/registry.py`, infrastruktur pytest terisolasi (`pytest.ini`, `test/conftest.py`, `test/db_guard.py`), seeder awal, logging JSON, error handler, health check, login/logout/me/refresh cookie `HttpOnly` + reuse detection, CSRF double-submit, RBAC live DB, User Management API, Redis rate limiter 3 dimensi fail-closed, production config check, integrasi auth Next.js BFF + `authGuard`. | **`[Implemented]`** | `app/main.py`, `app/core/*`, `app/models/*`, `app/modules/{auth,rbac,users}/*`, `alembic/versions/*`, `pytest.ini`, `test/conftest.py`, `test/db_guard.py` |
+| **Phase 2.1 — Metadata & Categories** | Endpoint baca master kategori aktif (`GET /api/v1/meta/categories`) secara modular di `app/modules/aspirations/` (filter `is_active=True` & `deleted_at IS NULL`, urut `id ASC`, 6 test khusus, total `66/66` test backend lulus). | **`[Implemented]`** | `app/modules/aspirations/{__init__,schemas,repository,service,router}.py`, `test/test_meta_categories.py` |
+| **Phase 2.2.0 — Finalisasi Business Rules & Kontrak API** | Penyusunan aturan bisnis resmi (`docs/business-rules.md`) serta penyelarasan PRD, Architecture, dan API Contract untuk 3 model pengiriman, master data `super_admin`, 3 pilihan lokasi, pelacakan 2 faktor, `is_publik`, CAPTCHA, dan alur ML. | **`[Implemented — Dokumentasi]`** | `docs/business-rules.md`, `docs/PRD.md`, `docs/architecture.md`, `docs/api-contract.md` |
+| **UI & API In-Memory Portal Aspirasi & Dashboard** | Halaman `/aspirasi/*` dan `/dashboard/*` beserta route handler prototipe (`/api/public/*` dan `/api/dashboard/*` berbasis store memori + validasi sesi & CSRF ke FastAPI). | **`[Frontend Prototype]`** | Frontend `src/app/(public)/*`, `src/app/dashboard/*`, `src/app/api/{public,dashboard}/*` |
+| **Fase Lanjutan — Tahap 3/4 Data Model, Aspirations Publik, ML, Workflow, Advocacy, Dashboard & Reports** | Migrasi data model Tahap 3 (`super_admin`, master data `fakultas`/`program_studi`/`lokasi_kejadian`/`unit_tujuan`, penyesuaian `aspirasi`), endpoint pengajuan publik + CAPTCHA + lampiran privat, pelacakan 2 faktor + riwayat akun login, publikasi `is_publik`, inferensi Linear SVM + TF-IDF + retry, workflow kasus & PIC, audiensi, bank isu, agregasi KPI, ekspor PDF/XLSX/CSV, dan migrasi frontend ke `/api/v1/*`. | **`[Planned]`** | Model ORM awal tersedia (`aspirations`, `classification`, `workflow`, `advocacy`); folder/file placeholder (`ml/`, `dashboard/`, router/schema lain) menunggu implementasi |
 
 > [!NOTE]
-> **Klarifikasi Penting:** Keberadaan 20 model ORM di `app/modules/*/models.py` dan tabel di MySQL **tidak** berarti modul `aspirations`, `classification`, `workflow`, `advocacy`, dan `dashboard` sudah aktif. Saat ini, baru **8 tabel** yang digunakan oleh kode aplikasi/seeder (`pengguna`, `profil_pengurus`, `sesi_pengguna`, `riwayat_refresh_token`, `roles`, `permissions`, `role_permissions`, serta `kategori` di seeder), sedangkan **12 tabel bisnis lainnya belum dipakai oleh endpoint maupun service apa pun**.
+> **Klarifikasi Penting:** Keberadaan 20 model ORM di `app/modules/*/models.py` dan tabel di MySQL **tidak** berarti seluruh modul bisnis sudah aktif. Saat ini baru **8 tabel** yang aktif dipakai oleh kode aplikasi (`pengguna`, `profil_pengurus`, `sesi_pengguna`, `riwayat_refresh_token`, `roles`, `permissions`, `role_permissions`, dan `kategori` pada `GET /api/v1/meta/categories` & seeder), sedangkan **12 tabel bisnis lainnya belum dipakai oleh endpoint maupun service apa pun**.
 
 ---
 
@@ -136,18 +139,25 @@ Pemisahan tegas antara komponen yang sudah berjalan dan yang masih dalam pengemb
 - **FR-USER-01 (`Backend: [Implemented]` · `Frontend: [Planned]`):** Pemegang izin `user.manage` dapat melihat daftar pengguna terpaginasi (search `nama`/`email`/`nomor_induk`, filter `role` & `status`), melihat detail pengguna + `profil_pengurus`, membuat akun dengan hash Argon2id, memperbarui profil (menolak mutasi `password`/`role`/`status`/`permissions` di endpoint profil), mengubah role secara terkontrol (anti-eskalasi & anti-demote diri), serta mengaktifkan/menonaktifkan akun (mencabut seluruh sesi aktif & melindungi admin aktif terakhir). Antarmuka UI admin di frontend belum dibuat (`[Planned]`).
 - **FR-USER-02 (`Backend: [Planned — Kebijakan Terbuka OPEN-01]` · `Frontend: [Planned]`):** Integrasi antarmuka frontend untuk pengelolaan akun pengguna dan penetapan kebijakan resmi pemegang grant `user.manage`.
 
-### 5.3 Pengajuan Aspirasi Publik, Lampiran, dan Pelacakan Tiket (`Backend: [Planned]` · `Frontend: [Frontend Prototype]`)
-- **FR-ASP-01 (`Backend: [Planned]` · `Frontend: [Frontend Prototype]`):** Mahasiswa dapat mengirim aspirasi baru dalam mode `anonim` atau `teridentifikasi`, memilih kategori, lokasi kampus/fakultas/prodi, menandai kasus rahasia (`is_rahasia`), dan mengunggah lampiran bukti pendukung (JPG, JPEG, PNG, WEBP, PDF maks. `5 MB` dengan validasi *magic bytes* dan penyimpanan privat di luar webroot pada implementasi backend target).
-  - *Catatan Kesenjangan Prototipe Aktual:* Route prototipe frontend `POST /api/public/aspirations` saat ini hanya menerima JSON *in-memory* tanpa `email`, `whatsapp`, `isConfidential` eksplisit, dan baru menerima metadata nama/ukuran lampiran tanpa upload biner.
-- **FR-ASP-02 (`Backend: [Planned]` · `Frontend: [Frontend Prototype]`):** Mahasiswa/publik dapat melacak progres aspirasi menggunakan `kode_pelacakan` melalui tampilan yang tersanitasi ketat (identitas pelapor anonim/rahasia serta catatan internal disensor). Route prototipe `GET /api/public/aspirations/[ticket]` baru membaca store *in-memory* tanpa timeline DB dan status survei.
-- **FR-ASP-03 (`Backend: [Planned]` · `Frontend: [Frontend Prototype]`):** Publik dapat melihat daftar ledger progres aspirasi terpaginasi (`/aspirasi/progres`) dan ringkasan statistik agregat publik (`/aspirasi/statistik`) dari data MySQL nyata (saat ini di frontend baru berupa halaman UI dengan data statis TypeScript).
-- **FR-ASP-04 (`Backend: [Planned]` · `Frontend: [Planned]`):** Mahasiswa/pemilik tiket dapat mengisi survei kepuasan (skor bintang `1..5` + ulasan opsional) **maksimal 1 kali** per aspirasi setelah kasus berstatus `Selesai`.
-- **FR-ASP-05 (`Backend: [Planned]` · `Frontend: [Planned]`):** Endpoint metadata master (`GET /api/v1/meta/categories`) untuk menyajikan daftar kategori aktif, unit tujuan, dan kampus agar dropdown frontend sinkron dengan database.
+### 5.3 Pengajuan Aspirasi Publik, Master Data, Lampiran, dan Pelacakan Tiket (`Backend: [Sebagian — Hanya /meta/categories Implemented]` · `Frontend: [Frontend Prototype]`)
+*(Rincian aturan bisnis dan tabel field lengkap merujuk pada [docs/business-rules.md](./business-rules.md).)*
+
+- **FR-ASP-01 (`Backend: [Planned]` · `Frontend: [Frontend Prototype]`):** Mahasiswa dapat mengirim aspirasi dalam **3 model pengiriman (`DECIDED`)**: (1) **Anonim** (UI hanya menampilkan Email & WhatsApp yang keduanya **opsional**; bila diisi format email tetap `nim@student.ums.ac.id`), (2) **Non-Anonim Tanpa Login** (wajib Nama, NIM, Email `nim@student.ums.ac.id` sesuai NIM, WhatsApp; Fakultas & Prodi opsional), dan (3) **Non-Anonim Dengan Login** (auto-fill identitas dari data pendaftaran akun). Mahasiswa hanya mengisi **Judul** (wajib), **Isi** (wajib), **Tempat Kejadian** (opsional 3 pilihan: lokasi terdaftar / lokasi lainnya / tidak ada lokasi), **Tanggal Kejadian** (opsional — bila kosong mengacu waktu masuk aduan), verifikasi **CAPTCHA (Cloudflare Turnstile)** wajib, dan opsional **lampiran bukti** (JPG, JPEG, PNG, WEBP, PDF maks. `5 MB` dengan validasi *magic bytes* dan penyimpanan privat di luar webroot). Mahasiswa **tidak** memilih kategori secara manual.
+  - *Catatan Kesenjangan Prototipe Aktual:* UI `/aspirasi/kirim` dan route prototipe Next.js `POST /api/public/aspirations` masih berupa template yang memakai `categoryIndex`, `campusIndex`, belum memiliki 3 pilihan lokasi gedung/lantai, belum memiliki CAPTCHA, serta belum mengirim file biner maupun `email`/`whatsapp`.
+- **FR-ASP-02 (`Backend: [Planned]` · `Frontend: [Frontend Prototype]`):**
+  - Untuk pengiriman **tanpa login**, pelacakan wajib menggunakan **2 faktor (`DECIDED`)**: **Nomor Tiket + Kode Akses Rahasia** (disimpan hash di DB, ditampilkan 1x saat submit berhasil, tidak pernah dipublikasikan/log, dibatasi percobaan gagal, dan **berlaku hingga 30 hari setelah aspirasi selesai**).
+  - Untuk pengiriman **dengan login**, riwayat aspirasi (baik non-anonim maupun anonim milik sendiri) tersimpan permanen pada akun mahasiswa (`GET /api/v1/my/aspirations` `[Planned]`).
+  - Route prototipe Next.js `GET /api/public/aspirations/[ticket]` saat ini baru membaca store in-memory 1 faktor tanpa kode akses maupun timeline DB.
+- **FR-ASP-03 (`Backend: [Planned]` · `Frontend: [Frontend Prototype]`):** Publikasi aduan (`/aspirasi/progres`) hanya menampilkan aspirasi yang disetujui untuk publikasi (**`is_publik = true`**, default **`false`**) dan berfokus menampilkan **tindakan yang telah dilakukan Komisi I sebagai *workflow tracking*** tanpa identitas, email, WhatsApp, kode akses, maupun informasi rahasia, serta ringkasan statistik agregat publik (`/aspirasi/statistik`) bebas PII.
+- **FR-ASP-04 (`Backend: [Planned]` · `Frontend: [Planned]`):** Pemilik aspirasi dapat mengisi survei kepuasan (skor bintang `1..5` + ulasan opsional) **maksimal 1 kali** setelah kasus berstatus `Selesai`, diverifikasi melalui sesi akun (`pelapor_id == user.id`) untuk pengguna login atau kombinasi **Nomor Tiket + Kode Akses Rahasia** (dalam 30 hari pasca-`Selesai`) untuk pelapor tanpa login.
+- **FR-ASP-05 (`Backend: [Implemented untuk /meta/categories; Planned untuk Master Data Baru & CRUD super_admin]` · `Frontend: [Planned]`):**
+  - `GET /api/v1/meta/categories` sudah **`[Implemented]`** (membaca tabel `kategori` aktif & non-deleted dari MySQL).
+  - Endpoint metadata publik tambahan (`GET /api/v1/meta/faculties`, `GET /api/v1/meta/study-programs`, `GET /api/v1/meta/locations`, `GET /api/v1/meta/target-units` `PROPOSED`) beserta endpoint CRUD master data khusus peran **`super_admin`** (data operasional `fakultas`, `program_studi`, `lokasi_kejadian` dikosongkan di awal untuk diisi `super_admin`; master `kampus` dihapus) berstatus **`[Planned]`**.
 
 ### 5.4 Klasifikasi Linear SVM + TF-IDF dan Human-in-the-Loop (`Backend: [Planned]`)
-- **FR-ML-01 (`Backend: [Planned]` · `Frontend: N/A`):** Setiap pengajuan aspirasi baru memicu inferensi model **Linear SVM + TF-IDF** secara in-process untuk menghasilkan tepat **3 rekomendasi diskret**: Kategori, Urgensi (`Rendah`/`Sedang`/`Tinggi`/`Kritis`), dan Unit Tujuan, tanpa skor confidence atau probabilitas.
-- **FR-ML-02 (`Backend: [Planned]` · `Frontend: N/A`):** Hasil prediksi awal model disimpan terpisah dan bersifat *immutable* di tabel `prediksi_ml` dengan status awal `pending`.
-- **FR-ML-03 (`Backend: [Planned]` · `Frontend: N/A`):** Kegagalan layanan atau ketiadaan artefak model `.joblib` **tidak boleh menggagalkan** penerimaan aspirasi mahasiswa (*graceful degradation*: aspirasi tetap tersimpan, `status_inferensi = 'gagal'`, pengurus mengklasifikasikan secara manual).
+- **FR-ML-01 (`Backend: [Planned]` · `Frontend: N/A`):** Setiap pengajuan aspirasi baru memicu inferensi model **Linear SVM + TF-IDF** (preprocessing teks Bahasa Indonesia) untuk menghasilkan tepat **3 rekomendasi diskret**: Kategori, Urgensi (`Rendah`/`Sedang`/`Tinggi`/`Kritis`), dan Unit Tujuan, tanpa skor confidence atau probabilitas. Integrasi pipeline ML diprioritaskan lebih dulu sebelum pembekuan training kategori final (`DECIDED`).
+- **FR-ML-02 (`Backend: [Planned]` · `Frontend: N/A`):** Hasil prediksi awal model disimpan terpisah dan bersifat *immutable* di tabel `prediksi_ml` dengan status awal `pending` (koreksi petugas tidak pernah menghapus prediksi awal).
+- **FR-ML-03 (`Backend: [Planned]` · `Frontend: N/A`):** Kegagalan layanan atau ketiadaan artefak model `.joblib` **tidak boleh menggagalkan** penerimaan aspirasi mahasiswa (*graceful degradation*: aspirasi tetap tersimpan dengan `kategori_id = NULL`, `status_inferensi = 'gagal'`, **tanpa mengarang hasil fallback**, dan menyediakan mekanisme pemrosesan ulang/*retry* serta klasifikasi manual pengurus).
 - **FR-ML-04 (`Backend: [Planned]` · `Frontend: [Frontend Prototype]`):** Ketua Komisi I dapat menyetujui (`approved`) atau mengoreksi (`corrected`) salah satu maupun seluruh 3 output rekomendasi ML. Setiap keputusan wajib mencatat snapshot nilai awal vs nilai final dan catatan audit ke `riwayat_validasi_klasifikasi`. *(Di frontend, aksi `validate_classification` masih memutasi data demo *in-memory*.)*
 
 ### 5.5 Verifikasi Intake, Manajemen Kasus, Workflow, dan SLA (`Backend: [Planned]` · `Frontend: [Frontend Prototype]`)
@@ -162,7 +172,7 @@ Pemisahan tegas antara komponen yang sudah berjalan dan yang masih dalam pengemb
 
 ### 5.7 Advokasi, Audiensi, Bank Isu, Pemetaan Isu, dan Agenda Parlemen (`Backend: [Planned]` · `Frontend: [Frontend Prototype]`)
 - **FR-ADV-01 (`Backend: [Planned]` · `Frontend: [Frontend Prototype]`):** Ketua Komisi I dapat mencatat dan menelusuri log audiensi kampus (`audiensi`) yang tertaut secara referensial ke satu atau lebih aspirasi (`audiensi_aspirasi`), serta memperbarui status/hasil audiensi.
-- **FR-ADV-02 (`Backend: [Planned]` · `Frontend: [Frontend Prototype]`):** Ketua Komisi I dapat mengelola Bank Isu & Rekomendasi strategis (`rekomendasi_isu`) dan melihat Pemetaan Isu agregat per kategori, kampus, fakultas, dan unit tujuan tanpa pernah menampilkan identitas pelapor.
+- **FR-ADV-02 (`Backend: [Planned]` · `Frontend: [Frontend Prototype]`):** Ketua Komisi I dapat mengelola Bank Isu & Rekomendasi strategis (`rekomendasi_isu`) dan melihat Pemetaan Isu agregat per kategori, lokasi kejadian, fakultas, program studi, dan unit tujuan tanpa pernah menampilkan identitas pelapor.
 - **FR-ADV-03 (`Backend: [Planned]` · `Frontend: [Frontend Prototype]`):** Pengelolaan agenda parlemen dinamis (`agenda_parlemen`) sebagai pengganti data statis TypeScript untuk widget Agenda Mendatang & halaman `/agenda` di frontend.
 
 ### 5.8 Dashboard Analitik dan Ekspor Laporan (`Backend: [Planned]` · `Frontend: [Frontend Prototype]`)
@@ -177,18 +187,18 @@ Pemisahan tegas antara komponen yang sudah berjalan dan yang masih dalam pengemb
 
 ```mermaid
 flowchart TD
-    A["Mahasiswa Mengirim Aspirasi (/aspirasi/kirim)"] --> B["Validasi Input & Sanitasi Lampiran"]
-    B --> C["Simpan Aspirasi ke DB + Terbitkan Kode Pelacakan"]
-    C --> D["Inferensi Linear SVM + TF-IDF (3 Rekomendasi Awal)"]
-    D --> E["Simpan Prediksi Awal di prediksi_ml (status_validasi = pending)"]
-    E --> F["Tiket Pelacakan Diberikan ke Mahasiswa"]
+    A["Mahasiswa Mengirim Aspirasi (3 Model Identitas, Tanpa Pilih Kategori)"] --> B["Verifikasi CAPTCHA Turnstile, Validasi Input & Sanitasi Lampiran"]
+    B --> C["Simpan Aspirasi (kategori_id NULL, is_publik = false) + Terbitkan Tiket Unik"]
+    C --> D["Inferensi Linear SVM + TF-IDF (Graceful Degradation bila Gagal)"]
+    D --> E["Simpan Prediksi Awal di prediksi_ml (status_validasi = pending) atau Antre Retry"]
+    E --> F["Tiket (+ Kode Akses Rahasia untuk Non-Login, Aktif Selesai + 30 Hari)"]
     E --> G["Antrean Verifikasi Ketua Komisi I"]
 
     G --> H{"Validasi Rekomendasi ML (HITL)"}
     H -- "Setujui" --> I["Catat Keputusan approved"]
     H -- "Koreksi" --> J["Catat Keputusan corrected + Audit Diff"]
 
-    I --> K{"Keputusan Verifikasi Intake"}
+    I --> K{"Keputusan Verifikasi Intake & Kelayakan is_publik"}
     J --> K
     K -- "Data Kurang Lengkap" --> L["status_verifikasi = butuh_info"]
     L -. "Klarifikasi / Tinjau Ulang" .-> K
@@ -200,8 +210,8 @@ flowchart TD
     O --> P["Penetapan PIC Anggota Komisi I"]
     P --> Q["Penanganan Kasus (Ditinjau -> Ditindaklanjuti -> Menunggu Tanggapan)"]
     Q --> R["Evaluasi & Penutupan Kasus oleh Ketua Komisi I (Selesai)"]
-    R --> S["Publikasi Selesai di Pelacakan Tiket"]
-    S --> T["Survei Kepuasan Mahasiswa (Maks. 1x per Tiket)"]
+    R --> S["Pembaruan Pelacakan & Portal Publik (Hanya jika is_publik = true, Tanpa PII)"]
+    S --> T["Survei Kepuasan Terverifikasi (Sesi Login atau Tiket + Kode Akses <= 30 Hari)"]
 ```
 
 *(Diagram di atas berstatus `[Target]` untuk modul bisnis Fase 2–4; belum diimplementasikan di backend FastAPI saat ini.)*
@@ -229,31 +239,29 @@ stateDiagram-v2
 - Aspirasi berstatus `butuh_info`, `ditolak`, atau `diterima` non-kasus tidak membebani metrik kasus operasional aktif, kecuali dipromosikan menjadi kasus.
 
 ### 6.3 Kategori Aspirasi
-Enam kategori yang saat ini terdapat pada seeder awal ([app/models/seed.py](../app/models/seed.py#L97-L128)) merupakan **kategori awal seeder**:
-1. `Fasilitas Kampus` (target SLA default: `5` hari)
-2. `Finansial & UKT` (target SLA default: `7` hari)
-3. `Akademik & KRS` (target SLA default: `3` hari)
-4. `Keamanan Kampus` (target SLA default: `2` hari)
-5. `Kebijakan Ormawa` (target SLA default: `5` hari)
-6. `Layanan Daring & SIA` (target SLA default: `3` hari)
+- Pada pengajuan aspirasi publik, **mahasiswa tidak memilih kategori secara manual (`DECIDED`)**; kategori ditetapkan melalui klasifikasi Machine Learning dan/atau verifikasi Ketua Komisi I (`aspirasi.kategori_id` direncanakan `NULLABLE` pada Tahap 3).
+- Enam kategori yang saat ini terdapat pada seeder awal ([app/models/seed.py](../app/models/seed.py#L97-L128)) dan dibaca oleh `GET /api/v1/meta/categories` (`[Implemented]`) merupakan **data seed awal**: `Fasilitas Kampus` (5h), `Finansial & UKT` (7h), `Akademik & KRS` (3h), `Keamanan Kampus` (2h), `Kebijakan Ormawa` (5h), dan `Layanan Daring & SIA` (3h).
+- Master kategori dikelola oleh **`super_admin`**; daftar kategori final dan dataset training model Linear SVM masih berstatus **`OPEN` (`OPEN-02`)** menunggu penentuan resmi pemilik proyek.
 
-> [!WARNING]
-> Keenam kategori tersebut **tidak boleh dianggap sebagai label training final model Linear SVM** sebelum dilakukan validasi dataset dan keputusan resmi pada pengembangan modul ML.
-
-### 6.4 Format Kode Pelacakan Tiket
-- Format tiket resmi yang diusulkan adalah **`ASP-UMS-YYYY-NNNN`** (contoh fiktif: `ASP-UMS-2026-0001`).
-- Kolom `aspirasi.kode_pelacakan` pada database memiliki panjang `VARCHAR(30)` dan constraint unik `uq_aspirasi_tiket`. *(Sebagai catatan historis, dump `skripsi` lama memakai contoh `TRK-2026-0001`.)*
+### 6.4 Nomor Tiket dan Kode Akses Pelacakan
+- **Keunikan & Arsip (`DECIDED`):** Setiap aspirasi memiliki `kode_pelacakan` unik (`uq_aspirasi_tiket`, `VARCHAR(30)`) yang dipertahankan sebagai referensi arsip dan tidak dihapus sampai maupun setelah aspirasi selesai.
+- **Format & Pembentukan (`PROPOSED`):** Format `ASP-UMS-YYYY-NNNN` (contoh fiktif: `ASP-UMS-2026-0001`) beserta mekanisme pembangkitannya berstatus **`PROPOSED`** hingga ditetapkan secara resmi. *(Dump `skripsi` historis memakai contoh `TRK-2026-0001`.)*
+- **Kode Akses Rahasia Non-Login (`DECIDED`):** Pengiriman tanpa login menerima kode akses rahasia (disimpan dalam bentuk hash, tidak pernah dipublikasikan/log, rate limited, aktif hingga **30 hari setelah `Selesai`**) sebagai faktor kedua bersama nomor tiket. Pengirim yang login memantau riwayat permanennya melalui akun.
 
 ### 6.5 Klasifikasi ML dan Validasi Manusia / HITL (`Backend: [Planned]`)
 - Pipeline **Linear SVM + TF-IDF** hanya menghasilkan 3 keluaran diskret (`prediksi_kategori_id`, `prediksi_urgensi`, `prediksi_unit_tujuan`).
 - **Larangan Mutlak Confidence Score:** Backend dan UI dilarang menghitung, menyimpan, maupun menampilkan nilai probabilitas/confidence score pada `PrediksiML` (struktur skema DB tanpa kolom confidence sudah diuji di `test/test_database_schema.py`, sedangkan layanan inferensi ML berstatus `[Planned]`).
 - Prediksi awal di `prediksi_ml` bersifat *immutable*; perubahan keputusan manusia hanya mengubah kolom final pada `aspirasi` serta menambah baris audit pada `riwayat_validasi_klasifikasi`.
 
-### 6.6 Anonimitas dan Aspirasi Rahasia
-- **`mode_identitas = 'anonim'`:** Identitas pelapor (`pelapor_id`, `nama_pelapor`, `nim_pelapor`, `email_pelapor`, `whatsapp_pelapor`) tidak disimpan atau disensor penuh sebagai `"Pelapor Anonim (Dilindungi)"` pada tampilan publik maupun laporan standar.
-- **`is_rahasia = true`:** Meskipun pelapor teridentifikasi untuk verifikasi internal Komisi I (misal kasus sensitif/PPKS), isi rinci dan identitas wajib disensor pada daftar ringkas, pelacakan publik, dan ekspor laporan mode `standar-kelembagaan`.
+### 6.6 Anonimitas, Visibilitas Publik (`is_publik`) & Retensi Privasi
+*(Aturan detail merujuk pada [docs/business-rules.md](./business-rules.md) §3–§4 & §9.)*
+- **Pemisahan `pelapor_id` dan `is_anonymous` (`DECIDED`):** Anonimitas tidak menghapus relasi akun bagi pengguna yang login (`pelapor_id` tetap terisi agar riwayat tersimpan di akunnya, tetapi identitas pribadi dilarang tampil ke petugas penanganan, API daftar/detail, ekspor, maupun dashboard).
+- **Kontak Sukarela Mode Anonim (`DECIDED`):** Saat mode anonim aktif, UI hanya menampilkan **Email** (`nim@student.ums.ac.id`) dan **WhatsApp** yang keduanya bersifat **opsional**. Jika diisi sukarela, kontak hanya dapat diakses oleh **Ketua Komisi (`koordinator`) dan Anggota Komisi (`anggota` PIC kasus terkait)** untuk konfirmasi tindak lanjut dan dilarang bocor ke publik/daftar/ekspor/log.
+- **Pengendali Publikasi `is_publik` (`DECIDED`):** Publikasi aduan pada halaman publik dikendalikan oleh **`is_publik`** (default **`false`**). Hanya aspirasi yang disetujui (`is_publik = true`) yang muncul di portal transparansi sebagai *workflow tracking* tindakan Komisi I (nol identitas, email, WhatsApp, kode akses, atau info rahasia). Kolom `alasan_pembatasan_publik` (`PROPOSED`) dapat mencatat alasan pembatasan publikasi.
+- **Evaluasi `is_rahasia` (`PROPOSED`):** Kolom `is_rahasia` sudah ada di migrasi awal ORM, namun berstatus **`PROPOSED`** (bukan `DECIDED`) karena berpotensi tumpang tindih dengan `is_publik`; kebutuhan pembedaan internalnya akan difinalisasi pada Tahap 3.
+- **Retensi `ip_pengirim_hash` & Standar Logging (`DECIDED`):** IP mentah tidak disimpan pada tabel `aspirasi`; `ip_pengirim_hash` (`HMAC-SHA256`, kolom target Tahap 3) memiliki retensi **30 hari** lalu di-null-kan otomatis, disertai standar redaksi log OWASP.
 - **Mode Privasi Ekspor:**
-  - `standar-kelembagaan`: menyensor seluruh PII pelapor dan uraian sensitif untuk laporan umum/pihak eksternal.
+  - `standar-kelembagaan`: menyensor seluruh PII pelapor, kontak, dan uraian sensitif untuk laporan umum/pihak eksternal.
   - `audit-internal`: hanya dapat diunduh oleh `koordinator` untuk keperluan audit internal Komisi I, tetap tercatat dalam `riwayat_ekspor`.
 
 ### 6.7 Hak Akses dan Kewenangan Anggota Komisi I
@@ -277,7 +285,7 @@ Merujuk pada spesifikasi dashboard dan [requirement_api.md](../requirement_api.m
 - **Utilisasi Beban Tim (%):** `MIN(100, ROUND(active_cases / kapasitas_maksimal * 100))` berdasarkan `profil_pengurus.kapasitas_maksimal`.
 
 ### 6.9 Survei Kepuasan dan Registrasi Mandiri
-- **Survei Kepuasan (`[Planned]` — Masuk Cakupan Sistem):** Dapat diisi 1 kali per tiket berstatus `Selesai` (`UniqueConstraint` pada `survei_kepuasan.aspirasi_id` + `CHECK (skor_bintang BETWEEN 1 AND 5)`). Mekanisme anti-spam bagi pelapor anonim masih berstatus keputusan terbuka.
+- **Survei Kepuasan (`[Planned]` — Masuk Cakupan Sistem):** Dapat diisi 1 kali per tiket berstatus `Selesai` (`UniqueConstraint` pada `survei_kepuasan.aspirasi_id` + `CHECK (skor_bintang BETWEEN 1 AND 5)`). Verifikasi kepemilikan (`DECIDED` — resolusi `OPEN-04`) dilakukan lewat sesi akun (`pelapor_id == user.id`) untuk pengguna login, atau verifikasi **Nomor Tiket + Kode Akses Rahasia** (dalam jendela 30 hari pasca-`Selesai`) untuk pelapor tanpa login.
 - **Registrasi Mandiri (`[Planned — Pengembangan Lanjutan]`):** Pendaftaran akun dikelola terpusat oleh internal melalui kebijakan manajemen akun; endpoint registrasi mandiri mahasiswa belum masuk rilis utama saat ini.
 
 ---
@@ -286,35 +294,38 @@ Merujuk pada spesifikasi dashboard dan [requirement_api.md](../requirement_api.m
 
 | Kategori | Persyaratan | Status Aktual |
 | :--- | :--- | :--- |
-| **Security** | Password di-hash **Argon2id** (`pwdlib`); token akses/refresh hanya via cookie `HttpOnly` (`SameSite=Lax`/`Strict`/`None`); proteksi CSRF double-submit + validasi `Origin`/`Referer`; rotasi refresh token + deteksi reuse; rate limit 3 dimensi Redis Lua ZSET fail-closed `503`; validasi startup production fail-fast. | **`Backend: [Implemented]`** (pada fondasi, `/api/v1/auth*`, `/api/v1/users*`) · **`Frontend: [Implemented]`** (BFF proxy & `authGuard`) |
-| **Security (Lanjutan)** | Validasi ekstensi & magic bytes file lampiran (`<= 5 MB`), penyimpanan file di luar webroot dengan UUID, unduhan terautentikasi + BOLA check, sanitasi CSV formula injection (`=`, `+`, `-`, `@`). | **`Backend: [Planned]`** · **`Frontend: [Frontend Prototype]`** (sebagian logika ekspor CSV & BOLA kasus di route prototipe Next.js) |
+| **Security** | Password di-hash **Argon2id** (`pwdlib`); token akses/refresh hanya via cookie `HttpOnly` (`SameSite=Lax`/`Strict`/`None`); proteksi CSRF double-submit + validasi `Origin`/`Referer`; rotasi refresh token + deteksi reuse; rate limit 3 dimensi Redis Lua ZSET fail-closed `503`; validasi startup production fail-fast. | **`Backend: [Implemented]`** (pada fondasi, `/api/v1/auth*`, `/api/v1/users*`, `/api/v1/meta/categories`) · **`Frontend: [Implemented]`** (BFF proxy & `authGuard`) |
+| **Security (Lanjutan)** | Verifikasi **CAPTCHA (Cloudflare Turnstile)** server-side, kode akses rahasia tersimpan hash (aktif 30 hari pasca-`Selesai`), validasi ekstensi & magic bytes file lampiran (`<= 5 MB`), penyimpanan file di luar webroot dengan UUID, unduhan terautentikasi + BOLA check, `ip_pengirim_hash` (`HMAC-SHA256`, retensi 30 hari), kewajiban `REDIS_URL` di production (`PROPOSED`), dan sanitasi CSV formula injection (`=`, `+`, `-`, `@`). | **`Backend: [Planned]`** · **`Frontend: [Frontend Prototype]`** (sebagian logika ekspor CSV & BOLA kasus di route prototipe Next.js) |
 | **Performance** | Koneksi pool MySQL async SQLAlchemy 2.x (`pool_size=20`, `max_overflow=30`), composite indexes pada `aspirasi`, `riwayat_status`, `riwayat_penugasan`, `prediksi_ml`, `sesi_pengguna`, `riwayat_refresh_token`. | **`Backend: [Implemented]`** (skema DB & konfigurasi pool) |
-| **Performance (Lanjutan)** | Paginasi server-side `<= 100` pada seluruh endpoint list bisnis, agregasi KPI langsung di SQL, pemuatan artefak Linear SVM sekali saat startup (`lifespan`), batas baris PDF. | **`Backend: [Implemented]`** (hanya di `GET /api/v1/users`) · **`Backend: [Planned]`** (seluruh modul bisnis & ML) |
+| **Performance (Lanjutan)** | Paginasi server-side `<= 100` pada seluruh endpoint list bisnis, agregasi KPI langsung di SQL, pemuatan artefak Linear SVM sekali saat startup (`lifespan`), batas baris PDF. | **`Backend: [Implemented]`** (di `GET /api/v1/users` & baca master `GET /api/v1/meta/categories`) · **`Backend: [Planned]`** (seluruh modul bisnis & ML) |
 | **Reliability** | Transaksi ACID SQLAlchemy 2.x dengan rollback otomatis (`get_db`), graceful shutdown engine & Redis client, health check real DB query dengan timeout `3.0` detik. | **`Backend: [Implemented]`** |
-| **Reliability (Lanjutan)** | *Graceful degradation* jika inferensi ML gagal saat submit aspirasi. | **`Backend: [Planned]`** |
-| **Usability** | Pesan error ramah dalam Bahasa Indonesia yang konsisten dengan kontrak `{ error, code, details }` (kecuali format readiness `unhealthy` khusus `/health` DB down), informasi waktu pada UI dikonversi ke zona waktu lokal (WIB) sedangkan penyimpanan & API menggunakan UTC. | **`Backend: [Implemented]`** (`/auth/*`, `/users*`) · **`Backend: [Planned]`** (modul bisnis) |
-| **Auditability** | Logging HTTP JSON terstruktur dengan `X-Request-ID`, `user_id`, latensi ms, dan redaksi rahasia otomatis (`SensitiveDataFilter`). Jejak audit DB untuk `riwayat_status`, `riwayat_penugasan`, `riwayat_validasi_klasifikasi`, dan `riwayat_ekspor`. | **`Backend: [Implemented]`** (logging & skema DB) · **`Backend: [Planned]`** (audit trail modul bisnis) |
-| **Privacy** | Redaksi atribut password/token di `__repr__` ORM dan log JSON; isolasi kerahasiaan pelapor anonim & kasus `is_rahasia` di pelacakan publik dan mode ekspor standar. | **`Backend: [Implemented]`** (log/ORM `__repr__`) · **`Backend: [Planned]`** (pelacakan publik & ekspor backend) |
+| **Reliability (Lanjutan)** | *Graceful degradation* jika inferensi ML gagal saat submit aspirasi (`kategori_id = NULL`, `status_inferensi = 'gagal'`, tersedia mekanisme retry tanpa fallback karangan). | **`Backend: [Planned]`** |
+| **Usability** | Pesan error ramah dalam Bahasa Indonesia yang konsisten dengan kontrak `{ error, code, details }` (kecuali format readiness `unhealthy` khusus `/health` DB down), informasi waktu pada UI dikonversi ke zona waktu lokal (WIB) sedangkan penyimpanan & API menggunakan UTC. | **`Backend: [Implemented]`** (`/auth/*`, `/users*`, `/meta/categories`) · **`Backend: [Planned]`** (modul bisnis lainnya) |
+| **Auditability** | Logging HTTP JSON terstruktur dengan `X-Request-ID`, `user_id`, latensi ms, dan redaksi rahasia otomatis (`SensitiveDataFilter` — diperluas di Tahap 4 untuk `kode_akses`, `captcha_token`, kontak, dan standar privasi IP). Jejak audit DB untuk `riwayat_status`, `riwayat_penugasan`, `riwayat_validasi_klasifikasi`, dan `riwayat_ekspor`. | **`Backend: [Implemented]`** (logging & skema DB) · **`Backend: [Planned]`** (perluasan redaksi & audit trail modul bisnis) |
+| **Privacy** | Redaksi atribut password/token di `__repr__` ORM dan log JSON; pemisahan `pelapor_id` vs `is_anonymous`, kendali publikasi `is_publik` (default `false`), retensi `ip_pengirim_hash` 30 hari, serta penyensoran pada publikasi publik dan ekspor mode standar. | **`Backend: [Implemented]`** (log/ORM `__repr__`) · **`Backend: [Planned]`** (pelacakan publik, publikasi & ekspor backend) |
 
 ---
 
 ## 8. Keputusan Terbuka dan Acceptance Criteria
 
-### 8.1 Daftar Keputusan Terbuka
+### 8.1 Status Keputusan Terbuka (Diperbarui Phase 2.2.0)
 
-| ID | Topik | Kondisi Saat Ini | Keputusan yang Dibutuhkan |
-| :--- | :--- | :--- | :--- |
-| **OPEN-01** | **Pemegang Kewenangan `user.manage`** | Permission `user.manage` memiliki **0 default grant** pada `policies.py` dan migrasi `59f289631b3a`, sehingga 6 endpoint `/api/v1/users*` belum dapat diakses oleh role mana pun tanpa grant manual DB. | Menetapkan apakah `user.manage` diberikan ke `koordinator`, dibuatkan role baru (mis. `admin` / Sekretariat Jenderal), atau tetap dikelola lewat CLI/DB. |
-| **OPEN-02** | **Label Training Final Model Linear SVM** | `seed.py` berisi 6 kategori awal (`Fasilitas Kampus`, `Finansial & UKT`, `Akademik & KRS`, `Keamanan Kampus`, `Kebijakan Ormawa`, `Layanan Daring & SIA`), sedangkan `CATEGORY_MAP` pada prototipe `/api/public/aspirations` di frontend memetakan 7 indeks dropdown ke 6 kategori tersebut. | Validasi dataset training aktual dan pembekuan daftar kategori serta unit tujuan kanonik sebelum melatih & menanamkan artefak `.joblib`. |
-| **OPEN-03** | **Standarisasi Success Response Envelope Modul Baru** | Endpoint aktif (`/auth/*`, `/users*`, `/health`) mengembalikan payload domain langsung, sementara `app/core/response.py` menyediakan `ApiResponse` / `PaginatedResponse` yang belum digunakan. | Memutuskan apakah endpoint baru Fase 2–4 tetap mengikuti pola payload domain langsung (konsisten dengan endpoint aktif & frontend) atau mengadopsi wrapper `ApiResponse`. |
-| **OPEN-04** | **Mekanisme Anti-Spam Survei Pelapor Anonim** | `survei_kepuasan` membatasi 1 survei per `aspirasi_id`, namun aspirasi anonim tidak memiliki `pelapor_id`. | Menentukan mekanisme verifikasi pengisian survei untuk pelapor anonim (mis. token bukti kirim satu kali atau kombinasi kode tiket + rate limit). |
-| **OPEN-05** | **Cakupan Backend Portal Non-Aspirasi** | Tabel `agenda_parlemen` sudah ada di ORM/migrasi, namun halaman `/agenda`, `/profil`, `/dokumen`, `/publikasi`, dan form `/kontak` masih statis TS di frontend. | Menentukan apakah `agenda_parlemen` dan `pesan_kontak` dimasukkan ke backlog backend setelah modul advokasi inti atau tetap di luar cakupan. |
+*(Katalog lengkap item `DECIDED` / `PROPOSED` / `OPEN` tersedia pada [docs/business-rules.md](./business-rules.md) §11.)*
+
+| ID | Topik | Status Terbaru | Keterangan & Tindak Lanjut |
+| :--- | :--- | :---: | :--- |
+| **OPEN-01** | **Pemegang Kewenangan `user.manage`** | **`DECIDED` (Arah Bisnis) · `[Planned — Tahap 3]`** | Diarahkan eksklusif kepada peran ke-4 **`super_admin`** bersama kewenangan pengelolaan seluruh master data. Pada DB aktual saat ini `user.manage` masih `0` default grant hingga migrasi RBAC Tahap 3 disetujui. |
+| **OPEN-02** | **Daftar Final Kategori & Dataset Training Linear SVM** | **`OPEN`** | Belum ditentukan pemilik proyek & model ML belum dilatih. Integrasi pipeline ML didahulukan (dengan `kategori_id = NULL` saat belum ada model); daftar kategori final & `unit_tujuan` menyusul. |
+| **OPEN-03** | **Standarisasi Success Response Envelope Modul Baru** | **`RESOLVED (DECIDED)`** | Seluruh endpoint aktif (`/health`, `/auth/*`, `/users*`, `/meta/categories`) dan endpoint baru Fase 2–4 menggunakan **payload domain langsung `snake_case`** (konsisten dengan endpoint aktif & frontend), bukan wrapper generik `ApiResponse`. |
+| **OPEN-04** | **Mekanisme Anti-Spam Survei Kepuasan** | **`RESOLVED (DECIDED)`** | Verifikasi kepemilikan survei pasca-`Selesai` menggunakan sesi akun (`pelapor_id == user.id`) untuk pengguna login atau kombinasi **Nomor Tiket + Kode Akses Rahasia** (dalam 30 hari pasca-`Selesai`) untuk pelapor tanpa login. |
+| **OPEN-05** | **Cakupan Backend Portal Non-Aspirasi** | **`RESOLVED (Backlog Opsional)`** | Halaman kelembagaan non-aspirasi (`/agenda`, `/profil`, `/dokumen`, `/publikasi`, `/kontak`) tetap di luar cakupan inti Phase 2 dan masuk backlog opsional pasca modul advokasi & ML selesai. |
+| **OPEN-06** | **Kebijakan Pemulihan / Kirim Ulang Kode Akses** | **`OPEN`** | Opsional di fase lanjut: apakah pelapor tanpa login yang menyertakan email dapat meminta kirim ulang kode akses baru sebelum 30 hari pasca-`Selesai`. |
 
 ### 8.2 Kriteria Penerimaan (*Acceptance Criteria*)
 
 | Tahap | Kriteria Penerimaan Terukur | Status |
 | :--- | :--- | :--- |
-| **Tahap 1 — Fondasi, Auth & RBAC (`Foundation`–`AUTH-07`)** | Aplikasi startup aman (validasi prod fail-fast), health check probing MySQL UTC, login/refresh/me/logout cookie `HttpOnly`, rotasi refresh token + reuse detection, CSRF protection, RBAC live DB, rate limiter Redis 3 dimensi fail-closed `503`, dan User Management API mematuhi seluruh guard keamanan. *(Catatan: `pytest --collect-only` mendeteksi 56 test di `test/`; suite tidak dijalankan ulang selama Phase 1/1.1 — hasil lulus 56/56 merupakan catatan historis di `docs/reports/`, sedangkan eksekusi ulang runtime & uji kombinasi Bearer + cookie valid berstatus `Needs Verification`.)* | **`[Implemented]`** |
-| **Tahap 2 — Intake Publik, Lampiran & Klasifikasi ML (`[Planned]`)** | Mahasiswa dapat mengirim aspirasi via `POST /api/v1/public/aspirations` (`multipart/form-data`), file tersimpan aman di luar webroot dengan validasi magic bytes, model Linear SVM + TF-IDF menghasilkan tepat 3 rekomendasi tanpa confidence score (dengan graceful fallback), pelacakan tiket menyensor identitas anonim/rahasia, dan Ketua Komisi I dapat memverifikasi + memvalidasi/mengoreksi ML secara atomik. | **`[Planned]`** |
+| **Tahap 1 — Fondasi, Auth, RBAC, Stabilisasi & Kategori (`Foundation`–`Phase 2.1`)** | Aplikasi startup aman, health check probing MySQL UTC, login/refresh/me/logout cookie `HttpOnly`, rotasi refresh token + reuse detection, CSRF protection, RBAC live DB, rate limiter Redis 3 dimensi fail-closed `503`, User Management API, `GET /api/v1/meta/categories`, nol circular import (`app/models/registry.py`), dan infrastruktur pytest terisolasi terverifikasi **`66/66 PASSED`** (`0` mutasi DB dev; uji runtime kombinasi Bearer + cookie valid & startup production dengan `REDIS_URL` kosong masih `Needs Verification`). | **`[Implemented]`** |
+| **Tahap 2 — Data Model Master & Aspirasi, Intake Publik, Pelacakan 2 Faktor & Integrasi ML (`[Planned]`)** | Role `super_admin` & CRUD master data (`fakultas`, `program_studi`, `lokasi_kejadian`, `kategori`, `unit_tujuan` `PROPOSED`), 3 model pengiriman (tanpa pilihan kategori mahasiswa, auto-fill login, email `nim@student.ums.ac.id`, 3 pilihan lokasi, `tanggal_kejadian` opsional, CAPTCHA Cloudflare Turnstile, upload lampiran privat ≤ 5 MB magic bytes), pelacakan 2 faktor (Tiket + Kode Akses hash aktif `Selesai + 30 hari`) & riwayat permanen pengguna login, publikasi `is_publik = true` khusus *workflow tracking*, serta pipeline Linear SVM + TF-IDF (3 output tanpa confidence, *graceful degradation* + retry). | **`[Planned]`** |
 | **Tahap 3 — Kasus, Workflow, Penugasan & Tim (`[Planned]`)** | Promosi kasus menghasilkan `nomor_kasus` dan `tenggat_sla`, seluruh transisi status divalidasi state machine, `anggota` terkunci ketat pada kasus yang ditugaskan kepadanya (`403 FORBIDDEN_CASE_OWNER` untuk non-PIC) dan ditolak bila mencoba menutup kasus atau mengubah prioritas/eskalasi, serta riwayat penugasan tercatat lengkap. | **`[Planned]`** |
-| **Tahap 4 — Dashboard Analitik, Advokasi, Ekspor & Survei (`[Planned]`)** | Seluruh KPI dashboard dihitung via query SQL teroptimasi sesuai definisi matematis §6.8, log audiensi & bank isu persisten di MySQL, ekspor PDF/XLSX/CSV menegakkan mode privasi + sanitasi formula CSV dan mencatat `riwayat_ekspor`, survei kepuasan aktif untuk tiket `Selesai`, serta seluruh route prototipe in-memory Next.js dipensiunkan atau diarahkan ke FastAPI. | **`[Planned]`** |
+| **Tahap 4 — Dashboard Analitik, Advokasi, Ekspor & Survei (`[Planned]`)** | Seluruh KPI dashboard dihitung via query SQL teroptimasi sesuai definisi matematis §6.8, log audiensi & bank isu persisten di MySQL, ekspor PDF/XLSX/CSV menegakkan mode privasi + sanitasi formula CSV dan mencatat `riwayat_ekspor`, survei kepuasan aktif untuk tiket `Selesai` (diverifikasi akun / tiket+kode akses), serta seluruh route prototipe in-memory Next.js dipensiunkan atau diarahkan ke FastAPI. | **`[Planned]`** |

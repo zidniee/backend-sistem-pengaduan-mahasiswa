@@ -254,12 +254,30 @@ def test_role_permission_matrix_enforcement_and_case_ownership() -> None:
         async def _op(session: AsyncSession) -> None:
             users = (await session.execute(stmt)).scalars().all()
             by_role = {u.peran: u for u in users}
-            for role_enum, expected_codes in DEFAULT_ROLE_PERMISSION_MATRIX.items():
-                user_obj = by_role[PeranPengguna(role_enum)]
+            for seeded_role in (
+                PeranPengguna.KOORDINATOR,
+                PeranPengguna.ANGGOTA,
+                PeranPengguna.MAHASISWA,
+            ):
+                expected_codes = DEFAULT_ROLE_PERMISSION_MATRIX[seeded_role.value]
+                user_obj = by_role[seeded_role]
                 assert user_obj.rbac_role is not None
-                assert user_obj.rbac_role.kode == role_enum
+                assert user_obj.rbac_role.kode == seeded_role.value
                 loaded_codes = {p.kode for p in user_obj.rbac_role.permissions if p.is_active}
                 assert loaded_codes == {c.value for c in expected_codes}
+
+            # Verify super_admin role & granular governance permissions directly in DB
+            super_role = (
+                await session.execute(
+                    select(Role)
+                    .options(selectinload(Role.permissions))
+                    .where(Role.kode == PeranPengguna.SUPER_ADMIN.value)
+                )
+            ).scalar_one()
+            super_codes = {p.kode for p in super_role.permissions if p.is_active}
+            assert super_codes == {
+                c.value for c in DEFAULT_ROLE_PERMISSION_MATRIX[PeranPengguna.SUPER_ADMIN.value]
+            }
 
         await _run_isolated_db(_op)
 

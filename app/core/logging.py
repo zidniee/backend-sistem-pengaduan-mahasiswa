@@ -27,17 +27,28 @@ _SENSITIVE_KEY_TERMS: tuple[str, ...] = (
     "isi_rahasia",
     "api_key",
     "credential",
+    "kode_akses",
+    "access_code",
+    "captcha",
+    "email_pelapor",
+    "nim_pelapor",
+    "nama_pelapor",
+    "ip_pengirim_hash",
+    "isi_aspirasi",
 )
 
 _SENSITIVE_TEXT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE), r"\1[REDACTED]"),
     (
         re.compile(
-            r"((?:password|kata_sandi|secret|secret_key|token|authorization|cookie|api_key)\s*[:=]\s*)(?:\"[^\"]*\"|'[^']*'|[^\s,;]+)",
+            r"((?:password|kata_sandi|secret|secret_key|token|authorization|cookie|api_key|"
+            r"kode_akses|kode_akses_hash|access_code|captcha_token|email_pelapor|"
+            r"whatsapp_pelapor|nomor_whatsapp|nim_pelapor)\s*[:=]\s*)(?:\"[^\"]*\"|'[^']*'|[^\s,;]+)",
             re.IGNORECASE,
         ),
         r"\1[REDACTED]",
     ),
+    (re.compile(r"\b[A-Za-z0-9._%+\-]+@student\.ums\.ac\.id\b", re.IGNORECASE), "[REDACTED_STUDENT_EMAIL]"),
     (re.compile(r"(mysql(?:\+\w+)?://)([^:@\s]+:[^@\s]*@)", re.IGNORECASE), r"\1[REDACTED]@"),
     (re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"), "[REDACTED_JWT]"),
     (re.compile(r"\$argon2(?:id|i|d)\$[^\s\"']+"), "[REDACTED_HASH]"),

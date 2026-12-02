@@ -5,7 +5,7 @@ registration lives in `app.models.registry.register_all_models()`. Keeping
 top-level imports of `app.modules.*.models` out of this `__init__.py` prevents
 circular imports whenever any domain module imports `from app.models.base import Base`.
 Accessing `Base` or any domain model/enum export from `app.models` triggers
-`register_all_models()` first so `Base.metadata` always includes all 20 tables.
+`register_all_models()` first so `Base.metadata` always includes all 24 tables.
 """
 
 from importlib import import_module
@@ -56,11 +56,13 @@ if TYPE_CHECKING:
         StatusValidasiML,
         SumberModeML,
     )
+    from app.modules.master.models import Fakultas, LokasiKejadian, ProgramStudi
     from app.modules.rbac.models import Permission, Role, RolePermission
     from app.modules.users.models import (
         KetersediaanPengurus,
         Pengguna,
         PeranPengguna,
+        ProfilMahasiswa,
         ProfilPengurus,
     )
     from app.modules.workflow.models import RiwayatPenugasan, RiwayatStatus
@@ -80,10 +82,14 @@ _DIRECT_EXPORTS: dict[str, tuple[str, str]] = {
 
 _REGISTERED_MODEL_EXPORTS: dict[str, tuple[str, str]] = {
     "Base": ("app.models.base", "Base"),
+    "Fakultas": ("app.modules.master.models", "Fakultas"),
+    "ProgramStudi": ("app.modules.master.models", "ProgramStudi"),
+    "LokasiKejadian": ("app.modules.master.models", "LokasiKejadian"),
     "PeranPengguna": ("app.modules.users.models", "PeranPengguna"),
     "KetersediaanPengurus": ("app.modules.users.models", "KetersediaanPengurus"),
     "Pengguna": ("app.modules.users.models", "Pengguna"),
     "ProfilPengurus": ("app.modules.users.models", "ProfilPengurus"),
+    "ProfilMahasiswa": ("app.modules.users.models", "ProfilMahasiswa"),
     "ModeIdentitas": ("app.modules.aspirations.models", "ModeIdentitas"),
     "StatusVerifikasi": ("app.modules.aspirations.models", "StatusVerifikasi"),
     "StatusAspirasi": ("app.modules.aspirations.models", "StatusAspirasi"),
@@ -134,10 +140,14 @@ __all__ = [
     "AsyncSessionLocal",
     "get_db",
     "DatabaseSession",
+    "Fakultas",
+    "ProgramStudi",
+    "LokasiKejadian",
     "PeranPengguna",
     "KetersediaanPengurus",
     "Pengguna",
     "ProfilPengurus",
+    "ProfilMahasiswa",
     "ModeIdentitas",
     "StatusVerifikasi",
     "StatusAspirasi",

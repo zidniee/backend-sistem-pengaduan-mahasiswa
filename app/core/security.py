@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
 import hmac
 import ipaddress
+import secrets
 from urllib.parse import urlparse
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
@@ -72,6 +74,59 @@ def verify_and_update_password(
 def constant_time_compare(value_a: str, value_b: str) -> bool:
     """Compare two strings in constant time to prevent timing side-channels."""
     return hmac.compare_digest(value_a.encode("utf-8"), value_b.encode("utf-8"))
+
+
+def _resolve_hmac_pepper(explicit_secret: Optional[str], domain_tag: str) -> bytes:
+    """Resolve dedicated HMAC pepper, falling back to a domain-separated key outside production."""
+    cleaned = (explicit_secret or "").strip()
+    if cleaned:
+        return cleaned.encode("utf-8")
+    if settings.APP_ENV.strip().lower() == "production":
+        raise RuntimeError(
+            f"Secret HMAC wajib dikonfigurasi terpisah untuk domain {domain_tag!r} pada mode production."
+        )
+    fallback_seed = (settings.SECRET_KEY or "dpm-ums-dev-fallback").encode("utf-8")
+    return hmac.new(fallback_seed, domain_tag.encode("utf-8"), hashlib.sha256).digest()
+
+
+def generate_access_code() -> str:
+    """Generate a high-entropy (>=128-bit) URL-safe random tracking access code."""
+    return secrets.token_urlsafe(18)
+
+
+def hash_access_code(raw_code: str) -> str:
+    """Compute a 64-char hex HMAC-SHA256 digest of a tracking access code using dedicated pepper."""
+    if not isinstance(raw_code, str) or not raw_code.strip():
+        raise ValueError("Kode akses tidak boleh kosong.")
+    pepper = _resolve_hmac_pepper(
+        settings.ACCESS_CODE_HASH_SECRET,
+        "dpm-ums:access-code-hmac:v1",
+    )
+    return hmac.new(pepper, raw_code.strip().encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def verify_access_code(raw_code: str, stored_hash: Optional[str]) -> bool:
+    """Verify plaintext tracking access code against stored HMAC-SHA256 hash in constant time."""
+    if not isinstance(raw_code, str) or not raw_code.strip():
+        return False
+    candidate = hash_access_code(raw_code)
+    if not isinstance(stored_hash, str) or len(stored_hash) != 64:
+        # Constant-time dummy comparison when target hash is absent (anti-timing-oracle)
+        constant_time_compare(candidate, "0" * 64)
+        return False
+    return constant_time_compare(candidate, stored_hash)
+
+
+def hash_client_ip(client_ip: Optional[str]) -> Optional[str]:
+    """Compute a 64-char hex HMAC-SHA256 hash of client IP using dedicated IP_HASH_SECRET."""
+    cleaned = (client_ip or "").strip()
+    if not cleaned:
+        return None
+    pepper = _resolve_hmac_pepper(
+        settings.IP_HASH_SECRET,
+        "dpm-ums:client-ip-hmac:v1",
+    )
+    return hmac.new(pepper, cleaned.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 _LOCAL_INSECURE_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}

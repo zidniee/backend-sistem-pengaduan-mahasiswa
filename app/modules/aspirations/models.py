@@ -1,10 +1,12 @@
 import enum
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING, List, Optional
 
 from sqlalchemy import (
     Boolean,
+    CHAR,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -27,6 +29,7 @@ from app.models.base import (
 if TYPE_CHECKING:
     from app.modules.advocacy.models import AudiensiAspirasi, RekomendasiIsu
     from app.modules.classification.models import PrediksiML, RiwayatValidasiKlasifikasi
+    from app.modules.master.models import Fakultas, LokasiKejadian, ProgramStudi
     from app.modules.users.models import Pengguna
     from app.modules.workflow.models import RiwayatPenugasan, RiwayatStatus
 
@@ -117,11 +120,21 @@ class Aspirasi(Base, TimestampMixin, SoftDeleteMixin):
     __table_args__ = (
         UniqueConstraint("kode_pelacakan", name="uq_aspirasi_tiket"),
         UniqueConstraint("nomor_kasus", name="uq_aspirasi_nomor_kasus"),
+        CheckConstraint(
+            "NOT (lokasi_id IS NOT NULL AND lokasi_lainnya IS NOT NULL)",
+            name="chk_aspirasi_lokasi_eksklusif",
+        ),
         Index("idx_aspirasi_status", "status"),
         Index("idx_aspirasi_tenggat", "tenggat_sla"),
         Index("idx_aspirasi_created_status", "created_at", "status"),
         Index("idx_aspirasi_pj_status", "penanggung_jawab_id", "status"),
         Index("idx_aspirasi_verif_created", "status_verifikasi", "created_at"),
+        Index("idx_aspirasi_publik_created", "is_publik", "deleted_at", "created_at"),
+        Index("idx_aspirasi_pelapor_created", "pelapor_id", "deleted_at", "created_at"),
+        Index("idx_aspirasi_ip_hash_created", "ip_pengirim_hash", "created_at"),
+        Index("idx_aspirasi_kode_akses_exp", "kode_akses_expires_at"),
+        Index("idx_aspirasi_lokasi", "lokasi_id"),
+        Index("idx_aspirasi_fakultas_prodi", "fakultas_id", "program_studi_id"),
         MYSQL_TABLE_OPTS,
     )
 
@@ -156,6 +169,13 @@ class Aspirasi(Base, TimestampMixin, SoftDeleteMixin):
         server_default=text("0"),
         nullable=False,
     )
+    is_publik: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("0"),
+        nullable=False,
+    )
+    alasan_pembatasan_publik: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     nama_pelapor: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
     nim_pelapor: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
     email_pelapor: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
@@ -163,12 +183,37 @@ class Aspirasi(Base, TimestampMixin, SoftDeleteMixin):
     kampus: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     fakultas: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     prodi: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    fakultas_id: Mapped[Optional[int]] = mapped_column(
+        INTEGER(unsigned=True),
+        ForeignKey("fakultas.id", name="fk_aspirasi_fakultas", ondelete="RESTRICT", onupdate="CASCADE"),
+        nullable=True,
+    )
+    program_studi_id: Mapped[Optional[int]] = mapped_column(
+        INTEGER(unsigned=True),
+        ForeignKey("program_studi.id", name="fk_aspirasi_prodi", ondelete="RESTRICT", onupdate="CASCADE"),
+        nullable=True,
+    )
+    lokasi_id: Mapped[Optional[int]] = mapped_column(
+        INTEGER(unsigned=True),
+        ForeignKey("lokasi_kejadian.id", name="fk_aspirasi_lokasi", ondelete="RESTRICT", onupdate="RESTRICT"),
+        nullable=True,
+    )
+    lokasi_lainnya: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    tanggal_kejadian: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+
+    # Non-login 2-Factor Access Code & Anti-Spam IP Hash (Phase 2.2.0)
+    kode_akses_hash: Mapped[Optional[str]] = mapped_column(CHAR(64), nullable=True)
+    kode_akses_expires_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    ip_pengirim_hash: Mapped[Optional[str]] = mapped_column(CHAR(64), nullable=True)
 
     # Classification & Routing
-    kategori_id: Mapped[int] = mapped_column(
+    kategori_id: Mapped[Optional[int]] = mapped_column(
         INTEGER(unsigned=True),
         ForeignKey("kategori.id", name="fk_aspirasi_kategori", ondelete="RESTRICT", onupdate="CASCADE"),
-        nullable=False,
+        nullable=True,
     )
     unit_tujuan: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
     komisi_pengawal: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
@@ -235,7 +280,19 @@ class Aspirasi(Base, TimestampMixin, SoftDeleteMixin):
     hasil_akhir: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # Relationships
-    kategori: Mapped["Kategori"] = relationship("Kategori", back_populates="aspirasi_list")
+    kategori: Mapped[Optional["Kategori"]] = relationship("Kategori", back_populates="aspirasi_list")
+    fakultas_ref: Mapped[Optional["Fakultas"]] = relationship(
+        "Fakultas",
+        back_populates="aspirasi_list",
+    )
+    program_studi_ref: Mapped[Optional["ProgramStudi"]] = relationship(
+        "ProgramStudi",
+        back_populates="aspirasi_list",
+    )
+    lokasi: Mapped[Optional["LokasiKejadian"]] = relationship(
+        "LokasiKejadian",
+        back_populates="aspirasi_list",
+    )
     pelapor: Mapped[Optional["Pengguna"]] = relationship(
         "Pengguna",
         foreign_keys=[pelapor_id],
@@ -294,6 +351,11 @@ class Aspirasi(Base, TimestampMixin, SoftDeleteMixin):
         back_populates="aspirasi",
         cascade="all, delete-orphan",
     )
+
+    @property
+    def is_anonymous(self) -> bool:
+        """Derived boolean view over `mode_identitas` without a redundant DB column."""
+        return self.mode_identitas == ModeIdentitas.ANONIM
 
 
 class Lampiran(Base, TimestampMixin, SoftDeleteMixin):

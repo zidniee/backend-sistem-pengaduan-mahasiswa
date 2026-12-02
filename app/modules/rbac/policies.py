@@ -51,6 +51,14 @@ ROLE_DEFINITIONS: Tuple[RoleDefinition, ...] = (
             "pelacakan tiket, dan akun pribadi) tanpa akses dashboard internal."
         ),
     ),
+    RoleDefinition(
+        kode=PeranPengguna.SUPER_ADMIN.value,
+        nama="Admin Super",
+        deskripsi=(
+            "Pengelola eksklusif master data (fakultas, program studi, lokasi kejadian, kategori) "
+            "dan manajemen akun pengguna dengan pemisahan tugas dari operasional Komisi I."
+        ),
+    ),
 )
 
 PERMISSION_DEFINITIONS: Tuple[PermissionDefinition, ...] = (
@@ -125,13 +133,44 @@ PERMISSION_DEFINITIONS: Tuple[PermissionDefinition, ...] = (
         nama="Kelola Akun Pengguna",
         modul="users",
         deskripsi=(
-            "[BELUM MEMILIKI DASAR DI DOKUMEN PERENCANAAN] Didefinisikan tanpa grant default "
-            "karena endpoint dan pemegang hak user management belum ditetapkan di requirement_api.md."
+            "Mengelola akun pengguna dan penugasan peran secara terkontrol "
+            "(diberikan eksklusif kepada super_admin; nol grant default bagi koordinator/anggota/mahasiswa)."
         ),
+    ),
+    PermissionDefinition(
+        kode=PermissionCode.MASTER_FAKULTAS_MANAGE.value,
+        nama="Kelola Master Fakultas",
+        modul="master",
+        deskripsi="Menambah, memperbarui, dan menonaktifkan data master fakultas asal pelapor.",
+    ),
+    PermissionDefinition(
+        kode=PermissionCode.MASTER_PRODI_MANAGE.value,
+        nama="Kelola Master Program Studi",
+        modul="master",
+        deskripsi="Menambah, memperbarui, dan menonaktifkan data master program studi per fakultas.",
+    ),
+    PermissionDefinition(
+        kode=PermissionCode.MASTER_LOKASI_MANAGE.value,
+        nama="Kelola Master Lokasi Kejadian",
+        modul="master",
+        deskripsi="Menambah, memperbarui, dan menonaktifkan data master lokasi kejadian (gedung dan lantai).",
+    ),
+    PermissionDefinition(
+        kode=PermissionCode.MASTER_KATEGORI_MANAGE.value,
+        nama="Kelola Master Kategori Aspirasi",
+        modul="master",
+        deskripsi="Menambah, memperbarui, dan menonaktifkan data master kategori aspirasi serta target SLA.",
     ),
 )
 
 DEFAULT_ROLE_PERMISSION_MATRIX: Dict[str, Tuple[PermissionCode, ...]] = {
+    PeranPengguna.SUPER_ADMIN.value: (
+        PermissionCode.USER_MANAGE,
+        PermissionCode.MASTER_FAKULTAS_MANAGE,
+        PermissionCode.MASTER_PRODI_MANAGE,
+        PermissionCode.MASTER_LOKASI_MANAGE,
+        PermissionCode.MASTER_KATEGORI_MANAGE,
+    ),
     PeranPengguna.KOORDINATOR.value: (
         PermissionCode.ASPIRATION_CREATE,
         PermissionCode.ASPIRATION_VIEW,

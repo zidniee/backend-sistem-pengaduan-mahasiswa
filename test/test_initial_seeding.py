@@ -6,11 +6,14 @@ from sqlalchemy import delete, func, select, text
 from app.core.config import settings
 from app.core.security import hash_password, verify_password
 from app.models import (
+    Fakultas,
     Kategori,
+    LokasiKejadian,
     Pengguna,
     PeranPengguna,
     Permission,
     ProfilPengurus,
+    ProgramStudi,
     Role,
     RolePermission,
 )
@@ -126,7 +129,8 @@ def test_initial_seed_argon2id_categories_idempotency_and_preservation(
             assert profile_user_ids == {coord.id, member.id}
             assert student.id not in profile_user_ids
 
-            # RBAC roles, permissions & default role-permissions seeded cleanly (no user.manage grant)
+            # RBAC roles, permissions & default role-permissions seeded cleanly:
+            # user.manage is granted exclusively to super_admin (0 grants for koordinator/anggota/mahasiswa)
             rbac_roles = (await session.execute(select(Role))).scalars().all()
             rbac_perms = (await session.execute(select(Permission))).scalars().all()
             rbac_links = (await session.execute(select(RolePermission))).scalars().all()
@@ -135,8 +139,19 @@ def test_initial_seed_argon2id_categories_idempotency_and_preservation(
             expected_link_count = sum(len(v) for v in DEFAULT_ROLE_PERMISSION_MATRIX.values())
             assert len(rbac_links) == expected_link_count
 
+            role_id_to_kode = {r.id: r.kode for r in rbac_roles}
             user_manage_perm = next(p for p in rbac_perms if p.kode == PermissionCode.USER_MANAGE.value)
-            assert not any(link.permission_id == user_manage_perm.id for link in rbac_links)
+            user_manage_holders = {
+                role_id_to_kode[link.role_id]
+                for link in rbac_links
+                if link.permission_id == user_manage_perm.id
+            }
+            assert user_manage_holders == {PeranPengguna.SUPER_ADMIN.value}
+
+            # Operational master tables stay empty after initial seed (no fabricated UMS data)
+            assert (await session.execute(select(func.count(Fakultas.id)))).scalar_one() == 0
+            assert (await session.execute(select(func.count(ProgramStudi.id)))).scalar_one() == 0
+            assert (await session.execute(select(func.count(LokasiKejadian.id)))).scalar_one() == 0
 
         # 2. Second run must be completely idempotent (zero creates, zero hash changes)
         second_result = await run_initial_seed()

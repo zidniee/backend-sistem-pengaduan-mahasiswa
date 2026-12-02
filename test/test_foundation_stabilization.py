@@ -33,15 +33,16 @@ BACKEND_ROOT = Path(__file__).resolve().parent.parent
 def test_standalone_model_and_policy_imports_have_no_circular_import() -> None:
     """Every domain model module, RBAC policy, and FastAPI entrypoint must import cleanly standalone."""
     import_statements = [
+        "from app.modules.master.models import Fakultas, ProgramStudi, LokasiKejadian",
         "from app.modules.aspirations.models import Kategori, Aspirasi, Lampiran, SurveiKepuasan",
         "from app.modules.rbac.policies import DEFAULT_ROLE_PERMISSION_MATRIX, PERMISSION_DEFINITIONS, ROLE_DEFINITIONS",
-        "from app.modules.users.models import Pengguna, ProfilPengurus, PeranPengguna, KetersediaanPengurus",
+        "from app.modules.users.models import Pengguna, ProfilPengurus, ProfilMahasiswa, PeranPengguna, KetersediaanPengurus",
         "from app.modules.auth.models import SesiPengguna, RiwayatRefreshToken",
         "from app.modules.rbac.models import Role, Permission, RolePermission",
         "from app.modules.classification.models import PrediksiML, RiwayatValidasiKlasifikasi",
         "from app.modules.workflow.models import RiwayatStatus, RiwayatPenugasan",
         "from app.modules.advocacy.models import Audiensi, AudiensiAspirasi, RekomendasiIsu, RiwayatEkspor, AgendaParlemen",
-        "from app.main import app; assert len(app.openapi()['paths']) == 11",
+        "from app.main import app; assert len(app.openapi()['paths']) == 15",
     ]
     for stmt in import_statements:
         proc = subprocess.run(
@@ -58,7 +59,7 @@ def test_standalone_model_and_policy_imports_have_no_circular_import() -> None:
 def test_base_metadata_and_alembic_detect_all_20_models(
     isolated_test_db: TestDatabaseContext,
 ) -> None:
-    """Base.metadata must expose all 20 tables in fresh process and Alembic check must report zero drift."""
+    """Base.metadata must expose all 24 tables in fresh process and Alembic check must report zero drift."""
     meta_proc = subprocess.run(
         [
             sys.executable,
@@ -66,7 +67,7 @@ def test_base_metadata_and_alembic_detect_all_20_models(
             (
                 "from app.models import Base; "
                 "tables = sorted(Base.metadata.tables.keys()); "
-                "assert len(tables) == 20, f'Expected 20 tables, got {len(tables)}: {tables}'"
+                "assert len(tables) == 24, f'Expected 24 tables, got {len(tables)}: {tables}'"
             ),
         ],
         cwd=str(BACKEND_ROOT),

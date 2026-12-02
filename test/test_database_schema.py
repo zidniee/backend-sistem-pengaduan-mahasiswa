@@ -2,9 +2,11 @@ import asyncio
 from sqlalchemy import text
 
 from app.models import (
+    Aspirasi,
     Base,
     Pengguna,
     PeranPengguna,
+    ProfilMahasiswa,
     StatusAspirasi,
     StatusVerifikasi,
     UrgensiAspirasi,
@@ -12,8 +14,12 @@ from app.models import (
 from db_guard import TestDatabaseContext
 
 EXPECTED_TABLES = {
+    "fakultas",
+    "program_studi",
+    "lokasi_kejadian",
     "pengguna",
     "profil_pengurus",
+    "profil_mahasiswa",
     "kategori",
     "aspirasi",
     "prediksi_ml",
@@ -36,7 +42,7 @@ EXPECTED_TABLES = {
 
 
 def test_orm_metadata_contains_all_expected_tables() -> None:
-    """Ensure all 20 expected tables are registered on Base.metadata."""
+    """Ensure all 24 expected tables are registered on Base.metadata."""
     assert set(Base.metadata.tables.keys()) == EXPECTED_TABLES
 
 
@@ -59,8 +65,18 @@ def test_aspirasi_option_a_columns_and_indexes() -> None:
         "status",
         "urgensi",
         "is_rahasia",
+        "is_publik",
+        "alasan_pembatasan_publik",
         "kampus",
         "prodi",
+        "fakultas_id",
+        "program_studi_id",
+        "lokasi_id",
+        "lokasi_lainnya",
+        "tanggal_kejadian",
+        "kode_akses_hash",
+        "kode_akses_expires_at",
+        "ip_pengirim_hash",
         "email_pelapor",
         "whatsapp_pelapor",
         "catatan_verifikasi",
@@ -76,6 +92,7 @@ def test_aspirasi_option_a_columns_and_indexes() -> None:
         "hasil_akhir",
     }
     assert required_cols.issubset(col_names)
+    assert aspirasi_table.columns["kategori_id"].nullable is True
 
     index_names = {idx.name for idx in aspirasi_table.indexes}
     assert {
@@ -84,12 +101,23 @@ def test_aspirasi_option_a_columns_and_indexes() -> None:
         "idx_aspirasi_created_status",
         "idx_aspirasi_pj_status",
         "idx_aspirasi_verif_created",
+        "idx_aspirasi_publik_created",
+        "idx_aspirasi_pelapor_created",
+        "idx_aspirasi_ip_hash_created",
+        "idx_aspirasi_kode_akses_exp",
+        "idx_aspirasi_lokasi",
+        "idx_aspirasi_fakultas_prodi",
     }.issubset(index_names)
 
 
 def test_enums_and_sensitive_repr_redaction() -> None:
-    """Verify canonical enum values and password redaction in Pengguna.__repr__."""
-    assert {r.value for r in PeranPengguna} == {"mahasiswa", "anggota", "koordinator"}
+    """Verify canonical enum values and sensitive attribute redaction in ORM __repr__."""
+    assert {r.value for r in PeranPengguna} == {
+        "mahasiswa",
+        "anggota",
+        "koordinator",
+        "super_admin",
+    }
     assert {s.value for s in StatusAspirasi} == {
         "Diterima",
         "Ditinjau",
@@ -123,6 +151,33 @@ def test_enums_and_sensitive_repr_redaction() -> None:
     rt_rendered = repr(dummy_rt)
     assert "raw-sha256-secret-digest" not in rt_rendered
     assert "token_hash" not in rt_rendered
+
+    dummy_asp = Aspirasi(
+        kode_pelacakan="ASP-TEST-0001",
+        judul="Contoh Judul Aspirasi",
+        isi="Contoh isi aspirasi pengujian.",
+        email_pelapor="l200230001@student.ums.ac.id",
+        whatsapp_pelapor="081234567890",
+        kode_akses_hash="a" * 64,
+        ip_pengirim_hash="b" * 64,
+    )
+    asp_rendered = repr(dummy_asp)
+    for leaked in (
+        "l200230001@student.ums.ac.id",
+        "081234567890",
+        "a" * 64,
+        "b" * 64,
+        "kode_akses_hash",
+        "ip_pengirim_hash",
+        "email_pelapor",
+        "whatsapp_pelapor",
+    ):
+        assert leaked not in asp_rendered
+
+    dummy_mhs = ProfilMahasiswa(pengguna_id=1, nomor_whatsapp="089999999999")
+    mhs_rendered = repr(dummy_mhs)
+    assert "089999999999" not in mhs_rendered
+    assert "nomor_whatsapp" not in mhs_rendered
 
 
 def test_live_mysql_database_schema_and_utc_session(

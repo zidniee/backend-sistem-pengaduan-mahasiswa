@@ -210,6 +210,7 @@ class Settings(BaseSettings):
     RATE_LIMIT_LOGIN_IP: str = "30/minute"
     RATE_LIMIT_PUBLIC_SUBMIT: str = "5/15minute"
     RATE_LIMIT_PUBLIC_TRACK: str = "30/minute"
+    RATE_LIMIT_PUBLIC_TRACK_TICKET: str = "10/15minute"
     REDIS_URL: Optional[str] = None
     RATE_LIMIT_KEY_PREFIX: str = "dpm_ums:rl:"
     RATE_LIMIT_REDIS_TIMEOUT_SECONDS: float = 1.5
@@ -217,6 +218,16 @@ class Settings(BaseSettings):
     TRUSTED_PROXY_HEADERS: bool = False
     LOGIN_ATTEMPT_LIMIT: int = 5
     LOGIN_LOCKOUT_TIME: int = 15  # minutes
+
+    # Aspiration Security: Dedicated HMAC Peppers, Access Code Expiry & CAPTCHA (Phase 2.2.0)
+    ACCESS_CODE_HASH_SECRET: Optional[str] = None
+    IP_HASH_SECRET: Optional[str] = None
+    ACCESS_CODE_GRACE_DAYS: int = 30
+    CAPTCHA_ENABLED: bool = True
+    CAPTCHA_PROVIDER: str = "turnstile"
+    CAPTCHA_SECRET_KEY: Optional[str] = None
+    CAPTCHA_VERIFY_URL: str = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+    CAPTCHA_TIMEOUT_SECONDS: float = 5.0
 
     @field_validator("REDIS_URL", mode="before")
     @classmethod

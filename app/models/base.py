@@ -46,7 +46,15 @@ class Base(DeclarativeBase):
 
     def __repr__(self) -> str:
         """Informative string representation for logging and debugging."""
-        sensitive_suffixes = ("password", "kata_sandi", "token_hash")
+        sensitive_suffixes = (
+            "password",
+            "kata_sandi",
+            "_hash",
+            "kode_akses",
+            "email_pelapor",
+            "whatsapp_pelapor",
+            "nomor_whatsapp",
+        )
         attrs = ", ".join(
             f"{c.name}={getattr(self, c.name)!r}"
             for c in self.__table__.columns

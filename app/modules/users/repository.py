@@ -52,10 +52,13 @@ class UserRepository:
         session: AsyncSession,
         user_id: int,
     ) -> Optional[Pengguna]:
-        """Fetch a non-deleted user by primary key with optional staff profile."""
+        """Fetch a non-deleted user by primary key with optional staff & student profiles."""
         stmt = (
             select(Pengguna)
-            .options(selectinload(Pengguna.profil_pengurus))
+            .options(
+                selectinload(Pengguna.profil_pengurus),
+                selectinload(Pengguna.profil_mahasiswa),
+            )
             .where(
                 Pengguna.id == user_id,
                 Pengguna.deleted_at.is_(None),

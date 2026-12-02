@@ -3,11 +3,11 @@
 
 | Properti Dokumen | Nilai |
 | :--- | :--- |
-| **Versi Dokumen** | `1.1` |
+| **Versi Dokumen** | `1.2` |
 | **Tanggal** | `2026-12-01` |
-| **Status Dokumen** | Resmi — Baseline Phase 1.1 (Berdasarkan Implementasi Aktual `Foundation`–`AUTH-07`) |
+| **Status Dokumen** | Resmi — Baseline Phase 2.2.0 (Implementasi Aktual `Foundation`–`Phase 2.1` + Rancangan Target Phase 2.2.0) |
 | **Pola Arsitektur** | FastAPI Modular Monolith (Asynchronous SQLAlchemy 2.x — terpasang `2.1.6` + MySQL + Redis) |
-| **Dokumen Terkait** | [PRD](./PRD.md) · [Kontrak API Resmi](./api-contract.md) · [Blueprint Historis Awal](../requirement_api.md) · [Walkthrough Pengembangan](./development-walkthrough.md) |
+| **Dokumen Terkait** | [Business Rules](./business-rules.md) · [PRD](./PRD.md) · [Kontrak API Resmi](./api-contract.md) · [Blueprint Historis Awal](../requirement_api.md) · [Walkthrough Pengembangan](./development-walkthrough.md) |
 
 ---
 
@@ -15,9 +15,9 @@
 
 Backend Sistem Manajemen Aspirasi Mahasiswa DPM UMS dibangun menggunakan pendekatan **Modular Monolith** di atas **FastAPI**. Pola ini dipilih untuk menggabungkan pemisahan batas domain yang tegas (*auth*, *users*, *rbac*, *aspirations*, *classification*, *workflow*, *advocacy*, *dashboard*) dalam satu proses deployment tunggal yang ringan dan siap mengintegrasikan inferensi **Linear SVM + TF-IDF** secara *in-process*.
 
-Pada kondisi aktual saat ini (`Foundation` hingga `AUTH-07`):
-- **Lapisan yang Sudah Berjalan (`[Implemented]`):** Fondasi runtime aplikasi (`app/main.py`, `app/core/*`), koneksi MySQL async UTC (`app/models/*`), 5 migrasi Alembic untuk 20 tabel ORM, seeder awal idempoten, serta 3 modul aktif (**`auth`**, **`rbac`**, **`users`**).
-- **Lapisan yang Belum Aktif di Backend (`[Planned]`):** Modul bisnis **`aspirations`**, **`classification`**, **`workflow`**, **`advocacy`**, **`dashboard`**, layanan ML di **`ml/`**, serta penyimpanan lampiran di **`uploads/`** baru tersedia pada level model ORM atau file/direktori placeholder.
+Pada kondisi aktual saat ini (commit `1568567` — `Foundation` hingga `Phase 2.1`):
+- **Lapisan yang Sudah Berjalan (`[Implemented]`):** Fondasi runtime aplikasi (`app/main.py`, `app/core/*`), koneksi MySQL async UTC (`app/models/*` + registrasi eksplisit `app/models/registry.py`), 5 migrasi Alembic untuk 20 tabel ORM, infrastruktur pengujian terisolasi (`pytest.ini`, `test/conftest.py`, `test/db_guard.py`, `66/66` test lulus), seeder awal idempoten, 3 modul fondasi aktif (**`auth`**, **`rbac`**, **`users`**), serta endpoint baca kategori publik (`GET /api/v1/meta/categories`) pada modul **`aspirations`**.
+- **Lapisan yang Belum Aktif di Backend (`[Planned]` / `[Target — Tahap 3/4]`):** Evolusi data model master (`super_admin`, `fakultas`, `program_studi`, `lokasi_kejadian`, `unit_tujuan` `PROPOSED`, penyesuaian `aspirasi`), pengajuan & pelacakan 2 faktor pada **`aspirations`**, layanan ML di **`classification`** & **`ml/`**, penyimpanan lampiran privat di **`uploads/`**, serta modul **`workflow`**, **`advocacy`**, dan **`dashboard`**.
 
 ---
 
@@ -46,14 +46,15 @@ Nilai rahasia tidak didokumentasikan. Seluruh pengaturan dimuat melalui `Setting
 | :--- | :--- | :--- |
 | **Identitas & Server** | `PROJECT_NAME`, `ORG_NAME`, `APP_ENV`, `DEBUG`, `APP_HOST`, `APP_PORT` | Identitas sistem, mode runtime (`development`/`production`), host/port ASGI, dan sakelar Swagger (`/docs`, `/redoc`, `/openapi.json` hanya aktif saat `DEBUG=True`). |
 | **API Prefix & Docs** | `API_V1_STR`, `DOCS_URL`, `REDOCS_URL`, `OPENAPI_URL` | Prefix utama `/api/v1` dan path dokumentasi interaktif OpenAPI. |
-| **Database MySQL** | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DATABASE_URL`, `DATABASE_ECHO` | Parameter koneksi MySQL (`db_pengaduan_aspirasi`). `DATABASE_URL` otomatis dinormalisasi ke dialek `mysql+asyncmy://` + `charset=utf8mb4`; `sync_database_url` memakai `mysql+pymysql://`. |
+| **Database MySQL** | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DATABASE_URL`, `TEST_DATABASE_URL`, `DATABASE_ECHO` | Parameter koneksi MySQL (`db_pengaduan_aspirasi`). `DATABASE_URL` dan opsional `TEST_DATABASE_URL` (khusus DB testing terisolasi berakhiran `_test`/`_pytest`, tidak pernah jatuh balik ke DB dev) otomatis dinormalisasi ke `mysql+asyncmy://` + `charset=utf8mb4`; `sync_database_url` memakai `mysql+pymysql://`. |
 | **JWT & Security** | `SECRET_KEY` (alias `JWT_SECRET_KEY`), `ALGORITHM` (alias `JWT_ALGORITHM`), `ACCESS_TOKEN_EXPIRE_MINUTES` (alias `JWT_ACCESS_TOKEN_EXPIRE_MINUTES`) | Kunci penandatangan HS256 dan masa berlaku access token (`60` menit). |
 | **Cookie, Session & CSRF** | `ACCESS_COOKIE_NAME`, `REFRESH_COOKIE_NAME`, `CSRF_COOKIE_NAME`, `CSRF_HEADER_NAME`, `COOKIE_DOMAIN`, `ACCESS_COOKIE_PATH`, `REFRESH_COOKIE_PATH`, `CSRF_COOKIE_PATH`, `COOKIE_SAMESITE`, `COOKIE_SECURE`, `REFRESH_TOKEN_EXPIRE_DAYS`, `REMEMBER_REFRESH_TOKEN_EXPIRE_DAYS` | Pengaturan cookie `dpm_ums_session` (`Path=/`), `dpm_ums_refresh` (`Path=/api/v1/auth`), `dpm_ums_csrf` (`Path=/`), `X-CSRF-Token`, flag `SameSite=lax`, `Secure` (otomatis `True` di production/HTTPS/`SameSite=none`), dan TTL `7`/`14` hari. |
 | **CORS** | `CORS_ORIGINS` | Daftar origin frontend yang diizinkan (default `http://localhost:3000,http://127.0.0.1:3000`). |
 | **Rate Limiting & Proxy** | `RATE_LIMIT_ENABLED`, `RATE_LIMIT`, `RATE_LIMIT_LOGIN`, `RATE_LIMIT_LOGIN_IP`, `LOGIN_ATTEMPT_LIMIT`, `LOGIN_LOCKOUT_TIME`, `REDIS_URL`, `RATE_LIMIT_KEY_PREFIX`, `RATE_LIMIT_REDIS_TIMEOUT_SECONDS`, `RATE_LIMIT_FAIL_OPEN`, `TRUSTED_PROXY_HEADERS` | Pembatas permintaan global (`60/minute`), login 3 dimensi (`5/minute`, `30/minute`, `5/15minute`), endpoint Redis Lua ZSET (`dpm_ums:rl:`, timeout `1.5s`), kebijakan fail-closed, dan kepercayaan header proxy (`False` default). |
 | **Health & Logging** | `HEALTHCHECK_DB_TIMEOUT_SECONDS`, `LOG_LEVEL` | Timeout kueri health-check MySQL (`3.0s`) dan level log (`INFO`). |
 | **Seeder Awal** | `SEED_COORDINATOR_*`, `SEED_MEMBER_*`, `SEED_STUDENT_*` | Nama, email, NIM, dan kata sandi akun uji untuk CLI `app/models/seed.py` (diblokir di `production`). |
-| **Placeholder Belum Aktif `[Planned]`** | `TFIDF_PATH`, `MODEL_CATEGORY_PATH`, `MODEL_PRIORITY_PATH`, `MODEL_TARGET_UNIT_PATH`, `UPLOAD_DIR`, `MAX_UPLOAD_SIZE_MB`, `ALLOWED_EXTENSIONS`, `RATE_LIMIT_PUBLIC_SUBMIT`, `RATE_LIMIT_PUBLIC_TRACK`, `MAIL_SERVER`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | Didefinisikan di `Settings` untuk modul ML, upload file (`UPLOAD_DIR` dibuat di `lifespan`), rate limit publik, dan email; **belum dikonsumsi** oleh router/service bisnis saat ini. *(Catatan: `TFIDF_PATH` & `MODEL_*_PATH` mengarah ke `models/...`, sedangkan folder kosong di repo bernama `ml/`.)* |
+| **Placeholder Belum Aktif `[Planned]`** | `TFIDF_PATH`, `MODEL_CATEGORY_PATH`, `MODEL_PRIORITY_PATH`, `MODEL_TARGET_UNIT_PATH`, `UPLOAD_DIR`, `MAX_UPLOAD_SIZE_MB`, `ALLOWED_EXTENSIONS`, `RATE_LIMIT_PUBLIC_SUBMIT`, `RATE_LIMIT_PUBLIC_TRACK`, `MAIL_SERVER`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | Didefinisikan di `Settings` untuk modul ML, upload file (`UPLOAD_DIR` dibuat di `lifespan`), rate limit publik, dan email; **belum dikonsumsi** oleh router/service bisnis saat ini. *(Catatan audit: `TFIDF_PATH` & `MODEL_*_PATH` mengarah ke `models/...`, sedangkan folder kosong di repo bernama `ml/` — diselaraskan pada Tahap 4.)* |
+| **Target Environment Baru `[Target — Tahap 4]`** | `IP_HASH_SECRET`, `CAPTCHA_ENABLED`, `CAPTCHA_PROVIDER`, `CAPTCHA_SECRET_KEY`, `CAPTCHA_VERIFY_URL`, `CAPTCHA_TIMEOUT_SECONDS` | Belum ada di `config.py`; direncanakan untuk hashing `ip_pengirim_hash` (`HMAC-SHA256`, terpisah dari `SECRET_KEY` JWT) dan verifikasi CAPTCHA Cloudflare Turnstile *server-side*. |
 
 ---
 
@@ -75,15 +76,17 @@ flowchart LR
     subgraph BE["Backend FastAPI Modular Monolith (app/main.py)"]
         MW["Middleware Stack (CORS, RequestID, SecurityHeaders, RateLimit)"]
         Health["Health Router (/health, /api/v1/health) [Implemented]"]
+        MetaCat["aspirations: /api/v1/meta/categories [Implemented]"]
         AuthMod["Module: auth [Implemented]"]
         UsersMod["Module: users [Implemented]"]
         RbacMod["Module: rbac [Implemented]"]
-        FutureMod["Modules: aspirations, classification, workflow, advocacy, dashboard [Target]"]
+        FutureMod["Modules: aspirations (intake/track), master-data, classification, workflow, advocacy, dashboard [Target]"]
     end
 
     subgraph Infra["Infrastructure & Storage"]
         MySQL[("MySQL 8 InnoDB UTC (db_pengaduan_aspirasi) [Implemented]")]
         Redis[("Redis Lua ZSET Rate Limiter [Implemented]")]
+        Captcha["Cloudflare Turnstile API [Target]"]
         Files[("Private Storage: uploads/ [Target]")]
         MLJobs[("ML Artifacts: TF-IDF + Linear SVM .joblib [Target]")]
     end
@@ -97,12 +100,14 @@ flowchart LR
     Guard -- "GET /api/v1/auth/me" --> MW
 
     MW --> Health
+    MW --> MetaCat
     MW --> AuthMod
     MW --> UsersMod
     MW -. "Belum Terdaftar" .- FutureMod
 
     AuthMod --> RbacMod
     UsersMod --> RbacMod
+    MetaCat --> MySQL
     AuthMod --> MySQL
     UsersMod --> MySQL
     RbacMod --> MySQL
@@ -110,6 +115,7 @@ flowchart LR
     MW --> Redis
 
     FutureMod -. "[Target]" .-> MySQL
+    FutureMod -. "[Target]" .-> Captcha
     FutureMod -. "[Target]" .-> Files
     FutureMod -. "[Target]" .-> MLJobs
 ```
@@ -118,38 +124,39 @@ flowchart LR
 
 ## 4. Struktur Repository Backend (Kondisi Aktual)
 
-Diagram pohon berikut menggambarkan **struktur direktori dan berkas aktual** yang benar-benar ada di repository saat ini (bukan struktur target):
+Diagram pohon berikut menggambarkan **struktur direktori dan berkas aktual** yang benar-benar ada di repository saat ini (commit `1568567` + `docs/business-rules.md`):
 
 ```text
 backend-sistem-pengaduan-aspirasi-mahasiswa/
 ├── .env                          # Environment aktif lokal (untracked; nilai rahasia tidak didokumentasikan)
-├── .env.example                  # Template variabel konfigurasi
+├── .env.example                  # Template variabel konfigurasi (termasuk contoh TEST_DATABASE_URL)
 ├── .gitignore                    # Mengabaikan .env, .venv, *.joblib, uploads/, *.log
 ├── alembic.ini                   # Konfigurasi CLI Alembic
+├── pytest.ini                    # Konfigurasi Pytest terpusat (pythonpath = . test, markers)
 ├── alembic/
 │   ├── README.md
-│   ├── env.py                    # Runner migrasi async + register_mysql_utc_listener
+│   ├── env.py                    # Runner migrasi async + register_all_models() + UTC listener
 │   ├── script.py.mako
 │   └── versions/                 # 5 skrip migrasi (25c9063f2f1b -> 47c83f604605)
 ├── app/
 │   ├── __init__.py               # Kosong (0 byte)
-│   ├── main.py                   # Entry point & application factory create_app()
+│   ├── main.py                   # Entry point, register_all_models(), & create_app()
 │   ├── core/                     # Fondasi bersama: __init__, config, security, logging, rate_limiter, exceptions, response, health
-│   ├── models/                   # __init__, base, dependencies, session, seed.py CLI
+│   ├── models/                   # __init__ (PEP 562), base, registry, dependencies, session, seed.py CLI
 │   └── modules/                  # 8 folder modul di bawah app/modules/
 │       ├── advocacy/             # models.py + docstring __init__.py (belum ada router/schemas/repository/service)
-│       ├── aspirations/          # models.py (__init__.py, repository.py, router.py, schemas.py masih 0 byte; tidak ada service.py)
+│       ├── aspirations/          # __init__ (PEP 562), models, schemas, repository, service, router (aktif: GET /api/v1/meta/categories)
 │       ├── auth/                 # __init__, cookies, dependencies, models, repository, router, schemas, service
-│       ├── classification/       # models.py (__init__.py, repository.py, router.py, schemas.py masih 0 byte; tidak ada service.py)
+│       ├── classification/       # models.py (__init__.py, repository.py, router.py, schemas.py masih 0 byte; belum ada service.py)
 │       ├── dashboard/            # __init__.py, router.py, schemas.py, service.py semuanya masih 0 byte
 │       ├── rbac/                 # __init__, constants, dependencies, models, policies, repository, service
 │       ├── users/                # __init__, models, repository, router, schemas, service
-│       └── workflow/             # models.py (__init__.py, repository.py, router.py, schemas.py masih 0 byte; tidak ada service.py)
-├── docs/                         # PRD.md, architecture.md, api-contract.md, development-walkthrough.md, README.md, plans/, reports/
+│       └── workflow/             # models.py (__init__.py, repository.py, router.py, schemas.py masih 0 byte; belum ada service.py)
+├── docs/                         # business-rules.md, PRD.md, architecture.md, api-contract.md, development-walkthrough.md, README.md, plans/, reports/
 ├── ml/                           # Direktori kosong (0 file)
 ├── uploads/                      # Direktori kosong (0 file; dipastikan ada saat startup lifespan)
 ├── utils/                        # Direktori kosong (0 file)
-├── test/                         # 10 file pengujian Pytest (tanpa conftest.py / pytest.ini)
+├── test/                         # conftest.py, db_guard.py + 12 file pengujian Pytest (66 tests)
 ├── requirements.txt              # Dependensi runtime & dev terbaru
 ├── requirements-lock.txt         # Lockfile lama (59 baris; belum tersinkron dengan asyncmy & redis)
 └── requirement_api.md            # Blueprint perencanaan awal sistem (arsip historis, tidak diubah)
@@ -175,9 +182,10 @@ Pada modul yang telah matang (`auth`, `users`, dan sebagian `rbac`), kode dipisa
 
 Penelaahan AST terhadap seluruh 18 berkas internal pada modul `auth`, `users`, dan `rbac` menunjukkan perbedaan penting antara mekanika **impor modul Python (*import-time*)** dan **arah ketergantungan arsitektural antar-modul (*module boundary*)** yang berlaku saat ini:
 
-1. **Circular Import Python (Import-Time — Teratasi):**
+1. **Circular Import Python (Import-Time — Teratasi Penuh di Phase 2.0.1 & Phase 2.1):**
    - Pada level berkas `.py` internal (di luar `__init__.py`), grafik impor membentuk **DAG (*Directed Acyclic Graph*) murni dengan `0` siklus impor**.
-   - Potensi *circular import* muncul bila kode mengimpor langsung dari paket (`from app.modules.rbac import ...`) secara *eager*. Untuk mencegahnya, `auth/__init__.py`, `rbac/__init__.py`, dan `users/__init__.py` menerapkan **PEP 562 lazy package exports (`__getattr__` + `_EXPORTS`)**, serta `models.py` memakai blok `if TYPE_CHECKING:` dan relasi string SQLAlchemy (`"Role"`, `"SesiPengguna"`, `"Pengguna"`).
+   - Siklus impor lama pada `app/models/__init__.py` telah diselesaikan melalui pemisahan `app/models/base.py` (pure leaf, 0 impor `app.*`), `app/models/registry.py` (`register_all_models()` eksplisit dipanggil `alembic/env.py` & `app/main.py`), dan PEP 562 `__getattr__` di `app/models/__init__.py`.
+   - `auth/__init__.py`, `rbac/__init__.py`, `users/__init__.py`, dan `aspirations/__init__.py` seluruhnya menerapkan **PEP 562 lazy package exports (`__getattr__` + `_EXPORTS`)**, serta `models.py` memakai blok `if TYPE_CHECKING:` dan relasi string SQLAlchemy. Terverifikasi otomatis pada cold subprocess di `test_foundation_stabilization.py` dan `test_meta_categories.py`.
 
 2. **Circular Dependency Arsitektural (Module-Level — Kondisi Aktual):**
    - Secara arsitektural pada batas paket modul (`auth`, `users`, `rbac`), **ketergantungan dua arah tetap ada saat ini** di ketiga pasangan modul karena masing-masing modul mengimpor langsung submodul milik modul lain:
@@ -270,7 +278,7 @@ Tabel berikut mencatat **kondisi aktual setiap file** di bawah `app/modules/` (t
 | **`auth`** | **`[Implemented]`** | `__init__.py` (PEP 562), `models.py` (`SesiPengguna`, `RiwayatRefreshToken`), `repository.py` (`SessionRepository`, `hash_refresh_token`, `ensure_utc_datetime`), `schemas.py` (6 model Pydantic), `service.py` (`AuthService`), `cookies.py` (`set_auth_cookies`, `clear_auth_cookies`, `validate_csrf_for_state_change`, `require_csrf`), `dependencies.py` (`get_current_user`, `CurrentUser`), `router.py` (4 endpoint `/auth/*`). | — |
 | **`users`** | **`[Implemented]`** | `__init__.py` (PEP 562), `models.py` (`Pengguna`, `ProfilPengurus`, `PeranPengguna`, `KetersediaanPengurus`, `ROLE_LABELS`), `repository.py` (`UserRepository`), `schemas.py` (`StaffProfileInput`/`Response`, `ManagedUserResponse`, `CreateUserRequest`, `UpdateUserProfileRequest`, `UpdateUserRoleRequest`, `UpdateUserStatusRequest`, 3 response wrapper), `service.py` (`UserManagementService`), `router.py` (6 endpoint `/users*`). | `dependencies.py` *(menggunakan `require_permissions` dari `rbac` & `require_csrf` dari `auth` langsung di `router.py`)* |
 | **`rbac`** | **`[Implemented]`** | `__init__.py` (PEP 562), `constants.py` (`PermissionCode`, `normalize_permission_code`), `policies.py` (`ROLE_DEFINITIONS`, `PERMISSION_DEFINITIONS`, `DEFAULT_ROLE_PERMISSION_MATRIX`), `models.py` (`Role`, `Permission`, `RolePermission`), `repository.py` (`RbacRepository`), `service.py` (`AuthorizationContext`, `RbacService`), `dependencies.py` (`get_authorization_context`, `Authorization`, `require_permissions`, `require_any_permission`, `require_roles`). | `router.py`, `schemas.py` *(memang tidak diperlukan karena otorisasi bekerja sebagai library & guard lintas-modul)* |
-| **`aspirations`** | **`[Planned]`** *(Model ORM saja)* | `models.py` (`Kategori`, `Aspirasi`, `Lampiran`, `SurveiKepuasan`, 5 Enum). | `router.py`, `repository.py`, `schemas.py`, `__init__.py` *(semua ada tapi 0 byte)*; `service.py` *(tidak ada)* |
+| **`aspirations`** | **`[Sebagian — /meta/categories Implemented]`** | `__init__.py` (PEP 562), `models.py` (`Kategori`, `Aspirasi`, `Lampiran`, `SurveiKepuasan`, 5 Enum), `schemas.py` (`CategoryResponse`, `CategoryListResponse`), `repository.py` (`CategoryRepository`), `service.py` (`CategoryService`), `router.py` (`meta_router`: `GET /api/v1/meta/categories` + `router`). | Endpoint pengajuan publik, pelacakan 2 faktor, lampiran privat, publikasi `is_publik`, & verifikasi intake (`[Planned]`) |
 | **`classification`** | **`[Planned]`** *(Model ORM saja)* | `models.py` (`PrediksiML`, `RiwayatValidasiKlasifikasi`, 4 Enum). | `router.py`, `repository.py`, `schemas.py`, `__init__.py` *(semua ada tapi 0 byte)*; `service.py` *(tidak ada)* |
 | **`workflow`** | **`[Planned]`** *(Model ORM saja)* | `models.py` (`RiwayatStatus`, `RiwayatPenugasan`). | `router.py`, `repository.py`, `schemas.py`, `__init__.py` *(semua ada tapi 0 byte)*; `service.py` *(tidak ada)* |
 | **`advocacy`** | **`[Planned]`** *(Model ORM saja)* | `models.py` (`Audiensi`, `AudiensiAspirasi`, `RekomendasiIsu`, `RiwayatEkspor`, `AgendaParlemen`, 6 Enum), `__init__.py` *(hanya 1 baris docstring)*. | `router.py`, `repository.py`, `schemas.py`, `service.py` *(tidak ada)* |
@@ -287,7 +295,7 @@ Tabel berikut mencatat **kondisi aktual setiap file** di bawah `app/modules/` (t
    - Memanggil `validate_security_config()` (fail-fast dengan `RuntimeError` di `APP_ENV=production` jika konfigurasi keamanan tidak memenuhi syarat).
    - Memanggil `default_rate_limiter.configure_from_settings()` untuk menyelaraskan store aktif (`RedisRateLimitStore` vs `InMemorySlidingWindowStore`) dengan `settings.REDIS_URL`.
    - Memastikan direktori `settings.UPLOAD_DIR` (`uploads/`) ada.
-3. **Router Mounting:** Memasang `root_health_router` (`/health`), serta `_build_api_v1_router()` berprefix `/api/v1` yang memuat `v1_health_router`, `auth_router`, dan `users_router`.
+3. **Router Mounting:** Memanggil `register_all_models()` pada inisialisasi modul, lalu memasang `root_health_router` (`/health`) serta `_build_api_v1_router()` berprefix `/api/v1` yang memuat `v1_health_router`, `aspirations_router`, `auth_router`, dan `users_router` (`11` path unik / `13` operasi OpenAPI aktif).
 4. **Shutdown (`lifespan`):** Menutup koneksi pool Redis via `await default_rate_limiter.aclose()` dan engine SQLAlchemy via `await engine.dispose()`.
 
 ### 7.2 Alur Permintaan HTTP (*Request Lifecycle*)
@@ -552,9 +560,8 @@ erDiagram
 
 | Status Pemakaian | Jumlah | Daftar Tabel | Keterangan |
 | :--- | :---: | :--- | :--- |
-| **Aktif Digunakan di API & Seeder** | **7** | `pengguna`, `profil_pengurus`, `sesi_pengguna`, `riwayat_refresh_token`, `roles`, `permissions`, `role_permissions` | Dikelola langsung oleh modul `auth`, `users`, `rbac`, dan `seed.py`. |
-| **Digunakan di Seeder Saja** | **1** | `kategori` | Diisi 6 kategori awal oleh `app/models/seed.py`; belum ada endpoint atau service API yang membacanya. |
-| **Belum Digunakan di Kode Aplikasi** | **12** | `aspirasi`, `lampiran`, `survei_kepuasan`, `prediksi_ml`, `riwayat_validasi_klasifikasi`, `riwayat_status`, `riwayat_penugasan`, `audiensi`, `audiensi_aspirasi`, `rekomendasi_isu`, `riwayat_ekspor`, `agenda_parlemen` | Sudah memiliki model ORM dan tabel migrasi MySQL, menunggu implementasi modul Fase 2–4. |
+| **Aktif Digunakan di API & Seeder** | **8** | `pengguna`, `profil_pengurus`, `sesi_pengguna`, `riwayat_refresh_token`, `roles`, `permissions`, `role_permissions`, `kategori` | Dikelola langsung oleh modul `auth`, `users`, `rbac`, `aspirations` (`GET /api/v1/meta/categories`), dan `seed.py`. |
+| **Belum Digunakan di Kode Aplikasi** | **12** | `aspirasi`, `lampiran`, `survei_kepuasan`, `prediksi_ml`, `riwayat_validasi_klasifikasi`, `riwayat_status`, `riwayat_penugasan`, `audiensi`, `audiensi_aspirasi`, `rekomendasi_isu`, `riwayat_ekspor`, `agenda_parlemen` | Sudah memiliki model ORM dan tabel migrasi MySQL, menunggu implementasi modul Tahap 3–4. |
 
 ### 10.4 Riwayat Migrasi Alembic (5 Revisi Linear)
 
@@ -568,6 +575,28 @@ erDiagram
 
 ### 10.5 Seeder Awal Idempoten (`app/models/seed.py`)
 Dijalankan manual via `python -m app.models.seed` pada lingkungan `{"development", "test", "testing"}` (menolak keras `production` dan environment lainnya). Mengisi secara idempoten tanpa menimpa record atau hash password yang sudah ada: 3 role RBAC, 12 permission, 15 mapping default, 6 kategori awal, 3 akun pengujian (dari variabel `.env` `SEED_*` minimal 8 karakter, di-hash Argon2id), serta 2 baris `ProfilPengurus` untuk koordinator dan anggota.
+
+### 10.6 Rancangan Evolusi Data Model (`[Target — Tahap 3, Belum Dimigrasi]`)
+
+> [!IMPORTANT]
+> Seluruh tabel dan kolom berikut merupakan **rancangan target hasil finalisasi Phase 2.2.0** ([business-rules.md](./business-rules.md)) dan **belum ada pada database/migrasi Alembic saat ini** (`20` tabel aktual pada revisi `47c83f604605`). Perubahan skema baru akan disiapkan dan diverifikasi pada **Tahap 3** sebelum migrasi dijalankan.
+
+1. **Tabel Master Baru (Dikelola Eksklusif `super_admin` — Data Awal Operasional Dibiarkan Kosong):**
+   - **`fakultas`** (`DECIDED` mekanisme · `PROPOSED` skema): `id`, `nama` (`UNIQUE`), `kode?`, `is_active`, timestamps/soft-delete.
+   - **`program_studi`** (`DECIDED` mekanisme · `PROPOSED` skema): `id`, `fakultas_id` (`FK -> fakultas.id NOT NULL`), `nama`, `jenjang?`, `is_active`, timestamps/soft-delete.
+   - **`lokasi_kejadian`** (`DECIDED` mekanisme 3 pilihan · `PROPOSED` skema): `id`, `nama_gedung`, `lantai`, `is_active`, timestamps/soft-delete *(menggantikan kebutuhan master `kampus` yang dihapus)*.
+   - **`unit_tujuan`** (`PROPOSED` master): `id`, `nama` (`UNIQUE`), `deskripsi?`, `is_active`, timestamps/soft-delete.
+2. **Perubahan Kolom Target pada Tabel `aspirasi` (`PROPOSED` Skema Tahap 3):**
+   - `kategori_id`: diubah menjadi **`NULLABLE`** (mahasiswa tidak memilih kategori + *graceful degradation* ML).
+   - `lokasi_id` (`FK -> lokasi_kejadian.id NULL`) & `lokasi_lainnya` (`VARCHAR(200) NULL`): 3 pilihan lokasi yang saling eksklusif.
+   - `tanggal_kejadian` (`DATE NULL`): opsional; bila kosong mengacu `created_at`.
+   - `fakultas_id` (`FK -> fakultas.id NULL`) & `program_studi_id` (`FK -> program_studi.id NULL`): asal pelapor opsional.
+   - `kode_akses_hash` (`VARCHAR(255) NULL`) & `kode_akses_expires_at` (`DATETIME NULL`): pelacakan 2 faktor tanpa login, aktif hingga `selesai_pada + 30 hari`.
+   - `is_publik` (`BOOLEAN NOT NULL DEFAULT 0`, indexed) & opsional `alasan_pembatasan_publik` (`VARCHAR(255) NULL`): pengendali utama publikasi (`DECIDED`); kolom eksisting `is_rahasia` dievaluasi redundansi vs pembedaan internalnya pada Tahap 3 (`PROPOSED`).
+   - `ip_pengirim_hash` (`CHAR(64) NULL`, indexed `(ip_pengirim_hash, created_at)`): `HMAC-SHA256`, retensi **30 hari** lalu di-null-kan berkala oleh *cleanup job*.
+3. **Profil Identitas Mahasiswa & Peran `super_admin` (`PROPOSED` Skema Tahap 3):**
+   - Penyimpanan atribut identitas mahasiswa (`fakultas_id`, `program_studi_id`, `nomor_whatsapp`) pada akun/profil mahasiswa untuk mendukung **auto-fill** pada Model 3 (*Non-Anonim Dengan Login*).
+   - Penambahan role ke-4 **`super_admin`** pada `PeranPengguna`, `roles`, dan `role_permissions` (memegang hak `user.manage` dan izin pengelolaan master data).
 
 ---
 
@@ -667,7 +696,7 @@ flowchart TD
 ### 11.5 Rate Limiting Terdistribusi & Validasi Startup Production
 - **Dual-Store (`app/core/rate_limiter.py`):** Jika `REDIS_URL` terisi, `RedisRateLimitStore` mengeksekusi skrip Lua `ZSET` atomik (`ZREMRANGEBYSCORE`, `ZCARD`, `ZADD`, `PEXPIRE`) dengan isolasi client per *event loop*. Jika Redis tidak terjangkau/timeout/error Lua, sistem **fail-closed HTTP `503 SERVICE_UNAVAILABLE`** tanpa *auto-fallback* ke memori (`RATE_LIMIT_FAIL_OPEN=True` dilarang di `production`). Jika `REDIS_URL` kosong, sistem memakai `InMemorySlidingWindowStore`.
 - **Login 3 Dimensi (`login_rate_limit`):** Mengamankan `identifier` dengan keyed HMAC-SHA256 (`hash_rate_limit_identifier()`) sehingga tanpa PII di Redis key: `(ip, id_hash)` `5/minute`, `(ip)` `30/minute`, dan `(id_hash)` `5/15minute` (di-increment saat 401/403, di-clear saat login 200).
-- **Production Security Validation (`validate_security_config`):** Memblokir startup `APP_ENV=production` bila `SECRET_KEY` lemah/placeholder/`< 32` karakter, `DEBUG=True`, `COOKIE_SECURE=False`, `COOKIE_DOMAIN` tidak valid, `CORS_ORIGINS` kosong/wildcard/HTTP/localhost, `RATE_LIMIT_ENABLED=False`, `RATE_LIMIT_FAIL_OPEN=True`, atau `REDIS_URL` berskema tidak valid.
+- **Production Security Validation (`validate_security_config`):** Memblokir startup `APP_ENV=production` bila `SECRET_KEY` lemah/placeholder/`< 32` karakter, `DEBUG=True`, `COOKIE_SECURE=False`, `COOKIE_DOMAIN` tidak valid, `CORS_ORIGINS` kosong/wildcard/HTTP/localhost, `RATE_LIMIT_ENABLED=False`, `RATE_LIMIT_FAIL_OPEN=True`, atau `REDIS_URL` berskema tidak valid. *(Temuan audit Tahap 1 — `PROPOSED` hardening Tahap 4: saat ini `validate_security_config()` belum menolak `REDIS_URL` kosong di production, sehingga akan diperkuat agar Redis wajib terkonfigurasi di mode production dan tidak diam-diam turun ke `InMemorySlidingWindowStore`.)*
 
 ---
 
@@ -685,19 +714,21 @@ flowchart TD
 ## 13. Target Architecture Modul Bisnis `[Target]`
 
 > [!NOTE]
-> Seluruh modul bisnis di bawah (`aspirations`, `ml/`, `classification`, `workflow`, `advocacy`, `dashboard`) beserta interaksinya berstatus **`[Target]`** (belum diimplementasikan pada router/service FastAPI saat ini).
+> Seluruh modul bisnis di bawah (`master-data`, `aspirations` intake/tracking, `ml/`, `classification`, `workflow`, `advocacy`, `dashboard`) beserta interaksinya berstatus **`[Target]`** (baru `GET /api/v1/meta/categories` di `aspirations` yang sudah `[Implemented]`).
 
 ```mermaid
 flowchart TD
     subgraph TargetModules["Target Modul Bisnis Backend [Target - Belum Diimplementasikan]"]
-        Asp["aspirations [Target] (Public Submit, Private Upload, Sanitized Track, Survey, Verifikasi)"]
-        ML["ml/ [Target] (Lifespan Loader: TF-IDF + 3 LinearSVC .joblib, Graceful Fallback)"]
+        Master["Master Data & super_admin [Target] (CRUD Fakultas, Prodi, Lokasi Kejadian, Kategori, Unit Tujuan)"]
+        Asp["aspirations [Target] (3 Model Submit, Turnstile CAPTCHA, Private Upload, 2-Factor Track, is_publik Workflow Tracking, Survey)"]
+        ML["ml/ [Target] (Lifespan Loader: TF-IDF + 3 LinearSVC .joblib, Graceful Degradation + Retry)"]
         Classif["classification [Target] (HITL Approval & Correction Audit)"]
         Wf["workflow [Target] (State Machine, SLA Timer, PIC Assignment History, Case Ownership)"]
         Adv["advocacy [Target] (Audiences, Issue Bank, Aggregate Issue Mapping, Agenda)"]
         Dash["dashboard & Reports [Target] (SQL KPI Aggregation, PDF/XLSX/CSV Streaming, Privacy Modes)"]
     end
 
+    Asp -. "[Target]" .-> Master
     Asp -. "[Target]" .-> ML
     Asp -. "[Target]" .-> Wf
     Classif -. "[Target]" .-> Asp
@@ -709,12 +740,13 @@ flowchart TD
     Dash -. "[Target]" .-> Adv
 ```
 
-Rancangan target untuk kelima modul yang belum aktif:
-1. **`aspirations` (`[Planned]`):** Menerima pengajuan `multipart/form-data` + upload file biner aman (validasi ukuran <= 5 MB, ekstensi & magic bytes, simpan dengan nama UUID di `UPLOAD_DIR` di luar webroot), mengeksekusi inferensi ML dalam 1 transaksi ACID (dengan *graceful fallback* `status_inferensi='gagal'`), menyediakan unduhan lampiran terautentikasi + BOLA check, pelacakan publik tersanitasi, verifikasi intake, dan survei kepuasan pasca-`Selesai`.
-2. **`classification` + `ml/` (`[Planned]`):** Memuat artefak `.joblib` sekali di `lifespan` (`app/main.py`) tanpa memblokir startup jika belum ada; memprediksi 3 label diskret (*Kategori*, *Urgensi*, *Unit Tujuan*) **tanpa confidence score**; dan mengelola alur persetujuan/koreksi HITL dengan audit diff di `riwayat_validasi_klasifikasi`.
-3. **`workflow` (`[Planned]`):** Menegakkan mesin transisi status kasus, mengisi otomatis `direspons_pertama_pada`, `tenggat_sla`, dan `selesai_pada` dalam UTC, mencatat penugasan/pengalihan PIC di `riwayat_penugasan`, dan memanggil `RbacService.ensure_case_access()` untuk mengunci akses `anggota`.
-4. **`advocacy` (`[Planned]`):** Mengelola log audiensi kampus + relasi M:N `audiensi_aspirasi`, Bank Isu `rekomendasi_isu`, pemetaan isu agregat bebas PII, serta agenda parlemen dinamis (`agenda_parlemen`).
-5. **`dashboard` & Ekspor Laporan (`[Planned]`):** Agregasi SQL `COUNT`/`AVG`/`CASE WHEN` (bukan memuat seluruh tabel ke memori Python), serta streaming file PDF/XLSX/CSV dengan penegakan `standar-kelembagaan` vs `audit-internal`, sanitasi CSV formula injection, dan audit di `riwayat_ekspor`.
+Rancangan target untuk modul yang belum aktif (selaras [business-rules.md](./business-rules.md)):
+1. **Master Data & `super_admin` (`[Planned]`):** Manajemen CRUD eksklusif `super_admin` atas `fakultas`, `program_studi`, `lokasi_kejadian`, `kategori`, dan `unit_tujuan` (`PROPOSED`), ditambah pemegang kewenangan `user.manage`. Data awal operasional dibiarkan kosong untuk diisi `super_admin`.
+2. **`aspirations` — Intake, Lampiran, Pelacakan 2 Faktor & Publikasi (`[Planned]`):** Menerima 3 model pengajuan (Anonim: Email & WA opsional; Non-Anonim Tanpa Login: wajib Nama, NIM, Email `nim@student.ums.ac.id` cocok NIM, WA; Non-Anonim Dengan Login: auto-fill profil akun) **tanpa input kategori mahasiswa**, verifikasi **Cloudflare Turnstile** (`CaptchaVerifier`), validasi 3 pilihan lokasi & `tanggal_kejadian` opsional, upload biner ≤ 5 MB (*magic bytes* + UUID privat di `UPLOAD_DIR`), penyimpanan `ip_pengirim_hash` (`HMAC-SHA256`, retensi 30 hari), pelacakan 2 faktor (`POST /api/v1/public/aspirations/track` `PROPOSED` memakai Nomor Tiket + Kode Akses hash aktif hingga `Selesai + 30 hari`), riwayat permanen akun login (`GET /api/v1/my/aspirations`), publikasi *workflow tracking* khusus `is_publik = true` (nol kode akses/PII), dan survei pasca-`Selesai`.
+3. **`classification` + `ml/` (`[Planned]`):** Integrasi pipeline diprioritaskan lebih dulu sebelum pembekuan kategori/training final; memuat artefak `.joblib` dari `ml/` sekali di `lifespan` tanpa memblokir startup, memprediksi 3 label diskret **tanpa confidence score**, mencatat `status_inferensi='gagal'` bila gagal tanpa fallback karangan + mekanisme *retry* reklasifikasi, serta audit HITL di `riwayat_validasi_klasifikasi`.
+4. **`workflow` (`[Planned]`):** Menegakkan mesin transisi status kasus 2-enum DB, mengisi otomatis `direspons_pertama_pada`, `tenggat_sla`, `selesai_pada` (dan `kode_akses_expires_at = selesai_pada + 30 hari`), mencatat penugasan PIC di `riwayat_penugasan`, dan memanggil `RbacService.ensure_case_access()` (termasuk batas akses kontak sukarela anonim bagi `koordinator` & `anggota` PIC terkait).
+5. **`advocacy` (`[Planned]`):** Mengelola log audiensi kampus + relasi M:N `audiensi_aspirasi`, Bank Isu `rekomendasi_isu`, pemetaan isu agregat bebas PII, serta agenda parlemen opsional (`OPEN-05`).
+6. **`dashboard` & Ekspor Laporan (`[Planned]`):** Agregasi SQL `COUNT`/`AVG`/`CASE WHEN` serta streaming file PDF/XLSX/CSV dengan penegakan `standar-kelembagaan` vs `audit-internal`, sanitasi CSV formula injection, dan audit di `riwayat_ekspor`.
 
 ---
 
@@ -722,35 +754,32 @@ Rancangan target untuk kelima modul yang belum aktif:
 
 ### 14.1 Kondisi Test Suite Saat Ini (`test/`)
 > [!NOTE]
-> Selama Phase 1 dan Phase 1.1 (dokumentasi saja), tidak ada eksekusi test mutatif yang dijalankan. Pemeriksaan `pytest --collect-only -q` memverifikasi terdapat **56 fungsi test** yang terdeteksi di folder `test/`. Catatan kelulusan `56/56` backend dan `17/17` frontend di [docs/reports/](./reports/) merupakan catatan historis dari eksekusi terdahulu (eksekusi runtime ulang berstatus `Needs Verification`).
+> Pasca **Phase 2.0.1 (Foundation Stabilization)** dan **Phase 2.1 (Metadata & Categories)**, seluruh test backend telah terisolasi penuh pada database testing sementara `db_pengaduan_aspirasi_pytest` dengan guard 5 lapis (`test/db_guard.py`) dan fixture terpusat (`test/conftest.py`, `pytest.ini`). Eksekusi penuh terakhir (`.\.venv\Scripts\python.exe -m pytest -v`) terverifikasi **`66 passed, 0 failed, 0 skipped, 0 errors`** dalam `42.68s` dengan **`0` mutasi** pada `db_pengaduan_aspirasi`, `0` DB uji tertinggal, dan `0` key Redis tersisa.
 
-| Kelompok Test | File | Jumlah | Karakteristik & Ketergantungan Infrastruktur |
+| Kelompok Test | File | Jumlah | Karakteristik & Isolasi |
 | :--- | :--- | :---: | :--- |
-| **Foundation, Schema, Seeding & Auth Dasar** | `test_project_foundation.py` (6), `test_database_schema.py` (5), `test_initial_seeding.py` (3), `test_auth_login.py` (6), `test_auth_session.py` (5), `test_rbac_authorization.py` (6), `test_user_management.py` (5) | **36** | Menjalankan operasi langsung terhadap database dev `db_pengaduan_aspirasi` (membuat/menghapus record sementara serta mutasi sementara `role_permissions`/`roles`/`permissions` selama uji berlangsung). |
-| **AUTH-06 Integration & Security** | `test_auth06_integration.py` | **11** | Membuat DB uji terisolasi `db_pengaduan_aspirasi_test`, menjalankan `alembic upgrade head` + seeding, lalu menghapus DB uji di teardown. |
-| **AUTH-07 Refresh Rotation** | `test_auth07_refresh_rotation.py` | **4** | Membuat DB uji terisolasi `db_pengaduan_aspirasi_auth07_test`; mencakup uji race condition konkuren dengan `httpx.ASGITransport`. |
-| **AUTH-07 Hardening & Live Redis** | `test_auth07_hardening.py` | **5** | Membuat DB uji terisolasi `db_pengaduan_aspirasi_auth07_p2_test`, menguji mock `FakeAsyncRedisClient`, dan **mewajibkan instance Redis aktif pada `127.0.0.1:6379/1`** untuk `test_redis_store_live_instance_lua_zset_and_unreachable_503`. |
-
-**Celah Infrastruktur Testing yang Tercatat:**
-- Belum tersedia `test/conftest.py`, `pytest.ini`, maupun `pytest-cov` / laporan coverage.
-- Boilerplate fixture DB terisolasi terduplikasi di 3 file test terakhir, sedangkan 7 file awal masih menyentuh DB dev `db_pengaduan_aspirasi`.
-- Skrip E2E headless browser yang disebut pada laporan di `docs/reports/` berada di luar repository (`scratch/`) sehingga tidak tersedia di tree Git.
+| **Foundation, Schema, Seeding & Stabilisasi** | `test_project_foundation.py` (6), `test_database_schema.py` (5), `test_initial_seeding.py` (3), `test_foundation_stabilization.py` (4) | **18** | Menggunakan fixture terpusat `isolated_test_db` / `unseeded_test_db` (`test/conftest.py`); memverifikasi nol circular import, `alembic check` 0 drift, dan guard 5 lapis anti-dev/prod DB. |
+| **Auth, RBAC & User Management** | `test_auth_login.py` (6), `test_auth_session.py` (5), `test_rbac_authorization.py` (6), `test_user_management.py` (5) | **22** | Bermigrasi penuh ke `seeded_test_db` (0 koneksi ke DB dev `db_pengaduan_aspirasi`). |
+| **AUTH-06 & AUTH-07 Integration/Hardening** | `test_auth06_integration.py` (11), `test_auth07_refresh_rotation.py` (4), `test_auth07_hardening.py` (5) | **20** | Menggunakan `seeded_test_db` bersama; mencakup uji race condition konkuren, route inventory (`11` path), mock Redis, dan live Redis DB `1` (plus isolasi prefix `dpm_ums:pytest_rl:`). |
+| **Phase 2.1 — Metadata & Categories** | `test_meta_categories.py` | **6** | Menguji `GET /api/v1/meta/categories` (aktif/nonaktif/soft-delete/kosong, akses publik, `405`, redaksi `500 DATABASE_ERROR`, dan standalone import). |
 
 ### 14.2 Health Check & Production Environment Checklist
 - **Endpoint Probe:** Gunakan `GET /health` untuk *liveness/readiness probe* load balancer karena dikecualikan dari `RateLimitMiddleware` (memeriksa konektivitas MySQL nyata + timezone `+00:00` tanpa terkena rate limit global).
 - **Checklist Deployment `APP_ENV=production` (Ditegakkan oleh `validate_security_config()`):**
   1. `APP_ENV=production` dan `DEBUG=False` (menonaktifkan `/docs`, `/redoc`, `/openapi.json`).
-  2. `SECRET_KEY` acak kriptografis minimal 32 karakter (bukan nilai placeholder dev).
+  2. `SECRET_KEY` acak kriptografis minimal 32 karakter (bukan nilai placeholder dev) + `IP_HASH_SECRET` terpisah (`[Target — Tahap 4]`).
   3. `COOKIE_SECURE=True` (atau dibiarkan `None`, otomatis `True` di production) dan `COOKIE_DOMAIN` domain publik resmi yang valid (tanpa skema, port, spasi, wildcard, atau IP).
   4. `CORS_ORIGINS` berisi origin HTTPS resmi frontend saja (tanpa `*`, HTTP, atau `localhost`).
-  5. `RATE_LIMIT_ENABLED=True`, `RATE_LIMIT_FAIL_OPEN=False`, dan `REDIS_URL` valid (`redis://`, `rediss://`, atau `unix://`) menunjuk instance Redis aktif.
-  6. Jika dijalankan di balik reverse proxy / Next.js BFF yang meneruskan `X-Forwarded-For`, atur `TRUSTED_PROXY_HEADERS=True` hanya bila proxy tepercaya mengontrol header tersebut.
-  7. Pastikan migrasi Alembic telah berada pada revisi terbaru (`alembic upgrade head`) dan **jangan** menjalankan `app/models/seed.py` di production.
+  5. `RATE_LIMIT_ENABLED=True`, `RATE_LIMIT_FAIL_OPEN=False`, dan `REDIS_URL` valid (`redis://`, `rediss://`, atau `unix://`) menunjuk instance Redis aktif. *(Akan ditegakkan wajib non-kosong pada Tahap 4.)*
+  6. Konfigurasi Cloudflare Turnstile (`CAPTCHA_ENABLED=True`, `CAPTCHA_SECRET_KEY`) saat endpoint pengajuan publik aktif (`[Target — Tahap 4]`).
+  7. Jika dijalankan di balik reverse proxy / Next.js BFF yang meneruskan `X-Forwarded-For`, atur `TRUSTED_PROXY_HEADERS=True` hanya bila proxy tepercaya mengontrol header tersebut.
+  8. Pastikan migrasi Alembic telah berada pada revisi terbaru (`alembic upgrade head`) dan **jangan** menjalankan `app/models/seed.py` di production.
 
 ### 14.3 Ringkasan Technical Debt Aktual
-1. **Working tree Git belum di-commit** (26 file `M` dan 8 path baru `??` sejak `8c3df04`) dan `requirements-lock.txt` tertinggal dari `requirements.txt`.
-2. **Ketidakkonsistenan helper response:** `ApiResponse` / `PaginatedResponse` di `app/core/response.py` tidak digunakan oleh endpoint aktif.
-3. **Perbedaan serialisasi `profil_pengurus`:** `AuthService.serialize_user()` belum menyaring `profil_pengurus` untuk user non-staff atau `deleted_at IS NOT NULL` seperti halnya `UserManagementService._serialize_user()`.
-4. **`/api/v1/health` tidak dikecualikan dari `RateLimitMiddleware`**, berbeda dari `/health`.
-5. **11 file `.py` kosong (0 byte)** pada `aspirations`, `classification`, `workflow`, `dashboard` serta 3 direktori kosong (`ml/`, `uploads/`, `utils/`) menunggu implementasi fase berikutnya.
-6. **Coupling dua arah tingkat modul antara `auth`, `users`, dan `rbac`:** Meskipun impor file membentuk DAG tanpa circular import berkat PEP 562 lazy exports, batas arsitektural ketiga modul masih memiliki dependensi dua arah (`auth ↔ users ↔ rbac`).
+1. **`requirements-lock.txt` belum disinkronkan** dengan `requirements.txt` (`asyncmy` & `redis` belum tercatat di lockfile; peringatan upstream `StarletteDeprecationWarning: httpx2`).
+2. **Validasi `REDIS_URL` kosong pada mode `production`:** `validate_security_config()` belum menolak startup saat `REDIS_URL` kosong di production (temuan audit `GAP-09`).
+3. **Perluasan `SensitiveDataFilter` & kebijakan IP log:** Belum meredaksi `kode_akses`/`access_code`/`captcha_token`/`email_pelapor`, dan `RequestContextLoggingMiddleware` masih menulis `client_ip` mentah di log JSON (dijadwalkan di Tahap 4).
+4. **Ketidakcocokan path artefak ML di `config.py`:** Default menunjuk `models/*.joblib`, sedangkan direktori repo bernama `ml/` (dijadwalkan di Tahap 4).
+5. **Perbedaan serialisasi `profil_pengurus`:** `AuthService.serialize_user()` belum menyaring `profil_pengurus` untuk user non-staff atau `deleted_at IS NOT NULL` seperti `UserManagementService._serialize_user()`.
+6. **Helper response tidak terpakai & `/api/v1/health`:** `ApiResponse`/`PaginatedResponse` di `app/core/response.py` tidak dipakai (keputusan `OPEN-03` RESOLVED memakai payload domain langsung), dan `/api/v1/health` tidak dikecualikan dari `RateLimitMiddleware`.
+7. **Coupling dua arah tingkat modul (`auth ↔ users ↔ rbac`)** dan file 0 byte pada modul bisnis yang belum aktif (`classification`, `workflow`, `dashboard`).

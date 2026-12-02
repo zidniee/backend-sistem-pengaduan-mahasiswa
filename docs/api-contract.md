@@ -3,19 +3,19 @@
 
 | Properti Dokumen | Nilai |
 | :--- | :--- |
-| **Versi Dokumen** | `1.1` |
+| **Versi Dokumen** | `1.2` |
 | **Tanggal** | `2026-12-01` |
-| **Versi OpenAPI Backend** | `3.1.0` (`info.version: 1.0.0`, `10` path unik, `12` operasi aktif) |
-| **Status Dokumen** | Resmi — Baseline Phase 1.1 (Berdasarkan OpenAPI & Source Code Aktual `Foundation`–`AUTH-07`) |
-| **Dokumen Terkait** | [PRD](./PRD.md) · [Arsitektur Teknis](./architecture.md) · [Blueprint Historis Awal](../requirement_api.md) |
+| **Versi OpenAPI Backend** | `3.1.0` (`info.version: 1.0.0`, `11` path unik, `13` operasi aktif) |
+| **Status Dokumen** | Resmi — Baseline Phase 2.2.0 (OpenAPI & Source Code Aktual `Foundation`–`Phase 2.1` + Kontrak Target Phase 2.2.0) |
+| **Dokumen Terkait** | [Business Rules](./business-rules.md) · [PRD](./PRD.md) · [Arsitektur Teknis](./architecture.md) · [Blueprint Historis Awal](../requirement_api.md) |
 
 > [!IMPORTANT]
 > **Aturan Kejujuran Kontrak API:**
-> - **Bagian A (`[Implemented]`)** hanya mendokumentasikan **12 endpoint aktif** pada `app/main.py` yang benar-benar terdaftar di OpenAPI `3.1.0`.
-> - **Bagian B (`[Frontend Prototype]`)** mendokumentasikan route Next.js (`/api/v1/auth/*` BFF, legacy `/api/auth/*`, `/api/public/*`, `/api/dashboard/*`) sebagai integrasi/prototipe frontend, **bukan** endpoint FastAPI.
-> - **Bagian C (`[Planned]`)** mendokumentasikan rancangan endpoint target untuk modul yang belum aktif. Endpoint pada Bagian C **belum tersedia** di FastAPI maupun OpenAPI.
-> - **`Needs Verification`** menandai perilaku/skenario uji runtime yang belum tercakup test otomatis atau tidak dijalankan selama fase dokumentasi.
-> - Seluruh contoh payload, ID, email, NIM, dan nilai waktu pada dokumen ini merupakan **`[Contoh Data Fiktif]`** dan bukan rahasia/kredensial nyata.
+> - **Bagian A (`[Implemented]`)** hanya mendokumentasikan **13 endpoint aktif** (`11` path unik) pada `app/main.py` yang benar-benar terdaftar di OpenAPI `3.1.0`.
+> - **Bagian B (`[Frontend Prototype]`)** mendokumentasikan route Next.js (`/api/v1/auth/*` BFF, legacy `/api/auth/*`, `/api/public/*`, `/api/dashboard/*`) sebagai integrasi/prototipe frontend serta peta endpoint yang perlu diperbarui saat migrasi, **bukan** endpoint FastAPI.
+> - **Bagian C (`[Planned]`)** mendokumentasikan rancangan endpoint target hasil finalisasi Phase 2.2.0 (`DECIDED` / `PROPOSED` / `OPEN`). Endpoint pada Bagian C **belum tersedia** di FastAPI maupun OpenAPI — pencantumannya tidak berarti sudah diimplementasikan.
+> - **`Needs Verification`** menandai perilaku/skenario uji runtime yang belum tercakup test otomatis.
+> - Seluruh contoh payload, ID, email, NIM, kode akses, dan nilai waktu pada dokumen ini merupakan **`[Contoh Data Fiktif]`** dan bukan rahasia/kredensial nyata.
 
 ---
 
@@ -28,9 +28,9 @@
 - **OpenAPI / Swagger (Hanya saat `DEBUG=True`):** `/docs`, `/redoc`, `/openapi.json`
 
 ### 1.2 Metode HTTP, CORS Preflight, Content-Type, dan Format Waktu
-- **HTTP Methods Endpoint Aktif (OpenAPI `3.1.0`):** `GET`, `POST`, `PUT`, `PATCH` (pada `12` operasi aktif; belum ada operasi aktif dengan metode `DELETE`).
-- **CORS Preflight (`OPTIONS`):** Ditangani pada lapisan middleware oleh `CORSMiddleware` ([main.py](../app/main.py#L145-L158)) sebelum masuk ke routing endpoint dan dikecualikan dari `RateLimitMiddleware`, sehingga **`OPTIONS` bukan metode handler endpoint bisnis** (`allow_methods` pada konfigurasi CORS sendiri mencakup `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`).
-- **Content-Type:** `application/json` (UTF-8) untuk seluruh endpoint aktif saat ini. *(Endpoint target upload lampiran `[Planned]` akan memakai `multipart/form-data`.)*
+- **HTTP Methods Endpoint Aktif (OpenAPI `3.1.0`):** `GET`, `POST`, `PUT`, `PATCH` (pada `13` operasi aktif; belum ada operasi aktif dengan metode `DELETE`).
+- **CORS Preflight (`OPTIONS`):** Ditangani pada lapisan middleware oleh `CORSMiddleware` ([main.py](../app/main.py#L148-L161)) sebelum masuk ke routing endpoint dan dikecualikan dari `RateLimitMiddleware`, sehingga **`OPTIONS` bukan metode handler endpoint bisnis** (`allow_methods` pada konfigurasi CORS sendiri mencakup `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`).
+- **Content-Type:** `application/json` (UTF-8) untuk seluruh endpoint aktif saat ini. *(Endpoint target pengajuan aspirasi `POST /api/v1/public/aspirations` `[Planned]` mendukung `multipart/form-data` untuk upload lampiran biner sekaligus `application/json` tanpa file.)*
 - **Format Tanggal & Waktu:** ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SSZ` atau `+00:00`, contoh: `2026-12-01T02:00:00Z`). Seluruh koneksi MySQL dan payload API memakai UTC; konversi ke WIB (`Asia/Jakarta`) dilakukan pada lapisan presentasi UI/ekspor.
 
 ### 1.3 Autentikasi Berbasis Cookie & Perilaku Header `Authorization: Bearer`
@@ -64,11 +64,12 @@ Backend menerima autentikasi **eksklusif melalui cookie `HttpOnly`**. Dependency
 ## 2. Response Contract
 
 ### 2.1 Bentuk Success Response Aktual (`[Implemented]`)
-Sesuai implementasi aktual pada `app/modules/auth/schemas.py`, `app/modules/users/schemas.py`, dan `app/core/health.py`, seluruh **12 endpoint aktif** mengembalikan **payload domain langsung** tanpa wrapper generik:
+Sesuai implementasi aktual pada `app/modules/auth/schemas.py`, `app/modules/users/schemas.py`, `app/modules/aspirations/schemas.py`, dan `app/core/health.py`, seluruh **13 endpoint aktif** mengembalikan **payload domain langsung `snake_case`** tanpa wrapper generik:
 
 | Kelompok Endpoint | Bentuk JSON Sukses Aktual | Contoh Struktur |
 | :--- | :--- | :--- |
 | **Health (`/health`, `/api/v1/health`)** | Status readiness langsung | `{ "status": "healthy", "service": "...", "environment": "...", "timestamp": "...Z", "checks": { "database": { ... } } }` |
+| **Metadata Kategori (`GET /api/v1/meta/categories`)** | Daftar master domain | `{ "categories": [CategoryResponse] }` |
 | **Auth Login & Refresh** | User + pesan | `{ "user": AuthUserResponse, "message": "..." }` |
 | **Auth Me & User Detail** | User tunggal | `{ "user": AuthUserResponse \| ManagedUserResponse }` |
 | **Auth Logout** | Status boolean + pesan | `{ "ok": true, "message": "..." }` |
@@ -76,8 +77,8 @@ Sesuai implementasi aktual pada `app/modules/auth/schemas.py`, `app/modules/user
 | **User Mutasi (`POST`/`PATCH`/`PUT`)** | User termutasi + pesan | `{ "user": ManagedUserResponse, "message": "..." }` |
 
 > [!NOTE]
-> **Ketidaksinkronan Helper `app/core/response.py` (Dicatat dari Phase 0):**
-> File [response.py](../app/core/response.py) mendefinisikan `ApiResponse(success, status_code, message, data)`, `PaginatedResponse(..., data, meta)`, `success_response()`, dan `paginated_response()`. **Helper tersebut tidak digunakan oleh 12 endpoint aktif saat ini** (hanya `PaginationMeta` dan `error_response()` yang dipakai aktif). Selama Phase 1, kontrak endpoint aktif didokumentasikan apa adanya tanpa modifikasi kode; penyeragaman wrapper untuk endpoint modul baru Fase 2–4 tercatat sebagai keputusan terbuka **OPEN-03** di [PRD](./PRD.md#81-daftar-keputusan-terbuka).
+> **Keputusan `OPEN-03` (`RESOLVED — DECIDED`):**
+> File [response.py](../app/core/response.py) memang memuat helper `ApiResponse` / `PaginatedResponse` yang tidak digunakan oleh 13 endpoint aktif (hanya `PaginationMeta`, `ApiErrorResponse`, dan `error_response()` yang dipakai aktif). Keputusan final adalah mempertahankan **payload domain langsung `snake_case`** untuk seluruh endpoint aktif maupun modul baru Fase 2–4 agar konsisten dengan seluruh kontrak aktif dan klien frontend.
 
 ### 2.2 Bentuk Error Response Standar (`ApiErrorResponse`) & Pengecualian Endpoint Health
 Kecuali respons kesiapan khusus dari endpoint Health saat basis data gagal/timeout (lihat tabel perbandingan di bawah dan §3.1), seluruh error (`4xx`/`5xx`) dari endpoint, `RateLimitMiddleware`, maupun exception tak terduga ditangani oleh global exception handlers pada [exceptions.py](../app/core/exceptions.py) dan dikembalikan melalui `error_response()` dengan bentuk seragam:
@@ -123,25 +124,28 @@ Kecuali respons kesiapan khusus dari endpoint Health saat basis data gagal/timeo
 | `500` | `DATABASE_ERROR`, `INTERNAL_SERVER_ERROR` | Kegagalan transaksi/koneksi database (`SQLAlchemyError` selain `IntegrityError`) atau error tak terduga (zero leak SQL/traceback). |
 | `503` | `SERVICE_UNAVAILABLE` | Redis rate limiter down/timeout (*fail-closed*) dari `RateLimitMiddleware` (termasuk pada `/api/v1/health`; **catatan:** `/health` dan `/api/v1/health` saat MySQL down mengembalikan format readiness khusus `status: "unhealthy"`, bukan envelope `{error, code, details}`). |
 
-#### 2.3.2 Exception Classes, Error Codes & Helper yang Baru Disiapkan (Belum Dipicu oleh 12 Endpoint Aktif — `[Planned]`)
+#### 2.3.2 Exception Classes, Error Codes & Helper yang Disiapkan / Direncanakan (Belum Dipicu oleh 13 Endpoint Aktif — `[Planned]`)
 
-Komponen di bawah sudah tersedia pada `app/core/exceptions.py`, `app/core/response.py`, atau `app/modules/rbac/`, namun **belum pernah dikembalikan** oleh ke-12 endpoint aktif saat ini:
+Komponen di bawah sudah tersedia pada `app/core/exceptions.py`, `app/core/response.py`, atau `app/modules/rbac/`, atau dirancang khusus untuk kontrak target Phase 2.2.0, namun **belum pernah dikembalikan** oleh ke-13 endpoint aktif saat ini:
 
 | Komponen / `code` | Status HTTP | Letak Sumber & Keterangan |
 | :--- | :---: | :--- |
-| `FORBIDDEN_ROLE` | `403` | Dihasilkan oleh `RbacService.ensure_roles()` / `require_roles()` (`rbac/service.py`) serta peta fallback `_HTTP_STATUS_CODE_MAP` `403`; baru diuji lewat route test dinamis, belum dipasang pada 12 endpoint aktif. |
+| `FORBIDDEN_ROLE` | `403` | Dihasilkan oleh `RbacService.ensure_roles()` / `require_roles()` (`rbac/service.py`) serta peta fallback `_HTTP_STATUS_CODE_MAP` `403`; baru diuji lewat route test dinamis, belum dipasang pada 13 endpoint aktif. |
 | `FORBIDDEN_CASE_OWNER` | `403` | Dihasilkan oleh `RbacService.ensure_case_access()` (`rbac/service.py`); disiapkan untuk penegakan BOLA modul kasus (`[Planned]`). |
-| `FileUploadException` (`FILE_UPLOAD_ERROR`) | `400` / `413` / `415` | Kelas exception siap pakai di `exceptions.py` untuk validasi unggahan lampiran aspirasi (`[Planned]`). |
-| `MLModelInferenceException` (`ML_INFERENCE_ERROR`) | `500` | Kelas exception siap pakai di `exceptions.py` untuk kegagalan inferensi pipeline ML (`[Planned]`). |
+| `FileUploadException` (`FILE_UPLOAD_ERROR`, `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE`) | `400` / `413` / `415` | Kelas exception siap pakai di `exceptions.py` untuk validasi ukuran `<= 5 MB`, ekstensi, dan *magic bytes* lampiran (`[Planned]`). |
+| `CAPTCHA_REQUIRED`, `CAPTCHA_INVALID`, `CAPTCHA_UNAVAILABLE` | `400` / `422` / `503` | Error code target Phase 2.2.0 untuk verifikasi server-side Cloudflare Turnstile pada `POST /api/v1/public/aspirations` (`[Planned]`). |
+| `INVALID_STUDENT_EMAIL`, `EMAIL_NIM_MISMATCH`, `INVALID_LOCATION_COMBINATION`, `FACULTY_STUDY_PROGRAM_MISMATCH` | `422` | Error code validasi target Phase 2.2.0 untuk format `nim@student.ums.ac.id`, kecocokan NIM-email non-anonim, 3 pilihan lokasi, dan konsistensi master fakultas-prodi (`[Planned]`). |
+| `TICKET_NOT_FOUND`, `ACCESS_CODE_INVALID`, `ACCESS_CODE_EXPIRED` | `401` / `404` / `410` | Error code target Phase 2.2.0 untuk pelacakan 2 faktor tanpa login (kode akses kedaluwarsa `> 30 hari` pasca-`Selesai`) (`[Planned]`). |
+| `MLModelInferenceException` (`ML_INFERENCE_ERROR`) | `500` | Kelas exception di `exceptions.py` (pada submit publik ditangani *graceful degradation* `status_inferensi='gagal'`, tidak membatalkan submit) (`[Planned]`). |
 | `DatabaseOperationException` | `500` | Kelas exception di `exceptions.py` (belum pernah di-`raise` eksplisit; saat ini error DB ditangani oleh `sqlalchemy_exception_handler`). |
-| Kode fallback generik (`BAD_REQUEST`, `NOT_FOUND`, `CONFLICT`, `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE`, `HTTP_ERROR`) | `400`/`404`/`409`/`413`/`415` | Default kelas `AppException` atau peta `_HTTP_STATUS_CODE_MAP` di `exceptions.py`; tidak pernah muncul dari ke-12 endpoint aktif karena semua endpoint aktif memakai kode spesifik atau handler validasi. |
-| `ApiResponse`, `PaginatedResponse`, `success_response()`, `paginated_response()` | `200`/`201` | Helper response envelope pada `app/core/response.py` yang belum digunakan endpoint aktif (**OPEN-03**). |
+| Kode fallback generik (`BAD_REQUEST`, `NOT_FOUND`, `CONFLICT`, `HTTP_ERROR`) | `400`/`404`/`409` | Default kelas `AppException` atau peta `_HTTP_STATUS_CODE_MAP` di `exceptions.py`. |
+| `ApiResponse`, `PaginatedResponse`, `success_response()`, `paginated_response()` | `200`/`201` | Helper envelope di `app/core/response.py` (tidak dipakai karena `OPEN-03` RESOLVED memakai payload domain langsung). |
 
 ---
 
 ## 3. Bagian A — Endpoint Aktif `[Implemented]`
 
-Ringkasan seluruh **12 endpoint aktif** (10 path unik) pada `app/main.py` per verifikasi OpenAPI `3.1.0`:
+Ringkasan seluruh **13 endpoint aktif** (`11` path unik) pada `app/main.py` per verifikasi OpenAPI `3.1.0`:
 
 | No | Method | Path | Modul / Tag | Auth & Permission | CSRF | Rate Limit | Status |
 | :---: | :--- | :--- | :--- | :--- | :---: | :--- | :---: |
@@ -157,6 +161,7 @@ Ringkasan seluruh **12 endpoint aktif** (10 path unik) pada `app/main.py` per ve
 | 10 | `PATCH` | `/api/v1/users/{user_id}` | User Management | `CurrentUser` + `user.manage` | Wajib (`require_csrf`) | Global RL | `[Implemented]` |
 | 11 | `PUT` | `/api/v1/users/{user_id}/role` | User Management | `CurrentUser` + `user.manage` | Wajib (`require_csrf`) | Global RL | `[Implemented]` |
 | 12 | `PATCH` | `/api/v1/users/{user_id}/status` | User Management | `CurrentUser` + `user.manage` | Wajib (`require_csrf`) | Global RL | `[Implemented]` |
+| 13 | `GET` | `/api/v1/meta/categories` | Metadata (`aspirations`) | Publik | Tidak | Global RL (`60/min`) | `[Implemented]` |
 
 ---
 
@@ -593,6 +598,37 @@ Field yang dikembalikan pada `/login`, `/refresh`, dan `/me`:
 
 ---
 
+### 3.4 Metadata (`/api/v1/meta`)
+
+#### 13) `GET /api/v1/meta/categories` `[Implemented]`
+- **Tujuan:** Mengambil seluruh master kategori aspirasi aktif (`is_active = True`) yang belum dihapus lunak (`deleted_at IS NULL`) dari tabel MySQL `kategori`, terurut deterministik berdasarkan `id ASC`. *(Catatan Phase 2.2.0: kategori tidak lagi dipilih mahasiswa pada form pengajuan publik, tetapi endpoint ini tetap aktif untuk referensi filter/dashboard internal dan akan disinkronkan dengan pengelolaan master oleh `super_admin`.)*
+- **Authentication / Permission:** Publik (tanpa cookie sesi maupun RBAC; read-only `GET`, menolak `POST`/`PUT`/`PATCH`/`DELETE` dengan `405 METHOD_NOT_ALLOWED`).
+- **Rate Limit:** Global `RateLimitMiddleware` (`60/minute`).
+- **Response Schema (`CategoryListResponse`):** `{ "categories": [{ "id": int, "nama": str, "deskripsi": str | null, "target_sla_hari": int }] }`. Tidak mengekspos kolom audit internal (`created_at`, `updated_at`, `deleted_at`, `is_active`). Mengembalikan `{ "categories": [] }` (`200 OK`) bila tidak ada kategori aktif.
+- **Status Codes:** `200 OK`, `405 METHOD_NOT_ALLOWED`, `429 RATE_LIMIT_EXCEEDED`, `500 DATABASE_ERROR` (tanpa bocor detail SQL/DSN), `503 SERVICE_UNAVAILABLE`.
+
+**Contoh Response `200 OK` (Data Seed Aktual):**
+```json
+{
+  "categories": [
+    {
+      "id": 1,
+      "nama": "Fasilitas Kampus",
+      "deskripsi": "Kerusakan fasilitas fisik, ruang kuliah, AC, proyektor, listrik, dan prasarana kampus.",
+      "target_sla_hari": 5
+    },
+    {
+      "id": 2,
+      "nama": "Finansial & UKT",
+      "deskripsi": "Banding UKT, cicilan pembayaran, keringanan biaya kuliah, dan informasi beasiswa.",
+      "target_sla_hari": 7
+    }
+  ]
+}
+```
+
+---
+
 ## 4. Bagian B — Integrasi Frontend `[Frontend Prototype]`
 
 > [!WARNING]
@@ -619,42 +655,128 @@ Field yang dikembalikan pada `/login`, `/refresh`, dan `/me`:
 | | `/api/dashboard/reports/export` | `GET` | `requireCoordinatorSession` | Query 16 parameter filter/preview/download (`pdf`/`xlsx`/`csv`). Target: `GET /api/v1/dashboard/reports/export` `[Planned]`. |
 | | `/api/dashboard/reports/history` | `GET` | `requireCoordinatorSession` | Query `q`, `period`, `type`, `format`, `page`, `pageSize`. Target: `GET /api/v1/dashboard/reports/history` `[Planned]`. |
 
-### 4.2 Kesenjangan Integrasi yang Perlu Diperhatikan Saat Migrasi ke FastAPI
-1. **Endpoint `/api/v1/users*` Belum Dikonsumsi Frontend:** Halaman manajemen akun admin belum tersedia di Next.js UI.
-2. **Halaman Publik `/aspirasi/progres` & `/aspirasi/statistik`:** Masih membaca data statis TypeScript (belum memanggil API).
-3. **Form `/aspirasi/kirim`:** Saat terhubung ke FastAPI nanti, payload harus diubah menjadi `multipart/form-data` agar file biner lampiran, `email`, dan `whatsapp` terkirim ke backend.
-4. **Halaman `/register`:** `RegisterForm.tsx` bersifat gate client-side; `authService.register()` melempar error `403 REGISTRATION_MANAGED_BY_SECRETARIAT`.
+### 4.2 Kesenjangan Integrasi & Endpoint Prototipe yang Perlu Diperbarui Saat Migrasi ke FastAPI
+1. **Form `/aspirasi/kirim` (`POST /api/public/aspirations` → `POST /api/v1/public/aspirations`):**
+   - Prototipe saat ini mengirim JSON dengan `categoryIndex` (`0..6`) dan `campusIndex` tanpa upload file biner, tanpa CAPTCHA, dan tanpa `email`/`whatsapp`.
+   - Sesuai aturan bisnis final Phase 2.2.0 ([business-rules.md](./business-rules.md)), saat bermigrasi ke FastAPI: (a) **hapus input kategori** dari form mahasiswa, (b) dukung **3 model pengiriman** (Anonim: hanya Email & WA opsional; Non-Anonim Tanpa Login: wajib Nama, NIM, Email `nim@student.ums.ac.id` cocok NIM, WA; Non-Anonim Dengan Login: auto-fill), (c) ganti `campusIndex` menjadi **3 pilihan lokasi kejadian** (`lokasi_id` / `lokasi_lainnya` / tanpa lokasi) + opsional `tanggal_kejadian`, (d) kirim token **CAPTCHA Cloudflare Turnstile**, dan (e) gunakan `multipart/form-data` saat melampirkan file biner ≤ 5 MB.
+2. **Halaman `/aspirasi/lacak` (`GET /api/public/aspirations/[ticket]` → `POST /api/v1/public/aspirations/track` `PROPOSED` / `GET /api/v1/my/aspirations`):**
+   - Prototipe saat ini hanya menerima 1 faktor (`ticket`). Saat bermigrasi ke FastAPI, pelacakan tanpa login wajib menambahkan input **Kode Akses Rahasia** (aktif hingga `Selesai + 30 hari`), sedangkan pengguna login melacak melalui riwayat akunnya.
+3. **Halaman `/aspirasi/progres` & `/aspirasi/statistik`:** Masih membaca data statis TypeScript; targetnya membaca `GET /api/v1/public/aspirations` (khusus `is_publik = true` untuk *workflow tracking* tindakan Komisi tanpa kode akses/PII) dan `GET /api/v1/public/aspirations/statistics`.
+4. **Endpoint `/api/v1/users*` & Master Data `super_admin`:** Belum memiliki antarmuka UI di Next.js (`[Planned]`).
+5. **Halaman `/register`:** `RegisterForm.tsx` bersifat gate client-side; `authService.register()` melempar `403 REGISTRATION_MANAGED_BY_SECRETARIAT`.
 
 ---
 
-## 5. Bagian C — Endpoint Target `[Planned]`
+## 5. Bagian C — Endpoint Target `[Planned — Kontrak Finalisasi Phase 2.2.0]`
 
 > [!CAUTION]
-> Seluruh endpoint dalam Bagian C berstatus **`[Planned]`** — **belum diimplementasikan** di router FastAPI dan **belum ada** di skema OpenAPI `3.1.0`. Daftar ini merupakan ringkasan spesifikasi target dari [requirement_api.md](../requirement_api.md) §12 & temuan frontend untuk menjadi panduan pengembangan Phase 2–4 (bentuk detail payload dan envelope sukses final dapat disesuaikan setelah keputusan terbuka **OPEN-01** s.d. **OPEN-05** disepakati).
+> Seluruh endpoint dalam Bagian C berstatus **`[Planned]`** — **belum diimplementasikan** di router FastAPI dan **belum ada** di skema OpenAPI `3.1.0`. Kontrak pada §5.1–§5.2 mencerminkan aturan bisnis final Phase 2.2.0 ([business-rules.md](./business-rules.md)) dengan pembedaan label `DECIDED` / `PROPOSED` / `OPEN`. Seluruh payload sukses menggunakan **payload domain langsung `snake_case`** (`OPEN-03` RESOLVED) dan seluruh error menggunakan `{ error, code, details }`.
 
-### 5.1 Meta & Public Aspirations `[Planned]`
+### 5.1 Metadata Publik & Master Data Khusus `super_admin` `[Planned]`
 
-| Method | Path Usulan | Tujuan | Aktor / Auth Target | Status |
+| Method | Path Usulan | Tujuan | Aktor / Auth Target | Status Keputusan |
 | :--- | :--- | :--- | :--- | :---: |
-| `GET` | `/api/v1/meta/categories` | Mengambil master `kategori` aktif, daftar unit tujuan, dan kampus untuk sinkronisasi dropdown UI. | Publik | `[Planned]` |
-| `POST` | `/api/v1/public/aspirations` | Pengajuan aspirasi baru (`multipart/form-data` + upload file biner <= 5 MB) + inferensi Linear SVM + terbitkan `kode_pelacakan`. | Publik (opsional sesi `mahasiswa`) | `[Planned]` |
-| `GET` | `/api/v1/public/aspirations` | Daftar ledger progres publik tersanitasi, filter, sort, paginasi (`/aspirasi/progres`). | Publik | `[Planned]` |
-| `GET` | `/api/v1/public/aspirations/statistics` | Statistik agregat publik (`/aspirasi/statistik` & `/aspirasi`), zero PII. | Publik | `[Planned]` |
-| `GET` | `/api/v1/public/aspirations/{ticketCode}` | Pelacakan publik satu tiket beserta `publicTimeline` (`tampil_publik=1`) & status survei. | Publik | `[Planned]` |
-| `POST` | `/api/v1/public/aspirations/{ticketCode}/survey` | Pengiriman survei kepuasan (bintang `1..5` + ulasan) maks. 1x setelah status `Selesai`. | Publik / Mahasiswa pemilik *(anti-spam: OPEN-04)* | `[Planned]` |
+| `GET` | `/api/v1/meta/faculties` | Daftar master `fakultas` aktif (non-deleted) untuk dropdown asal pelapor opsional. | Publik | `DECIDED` (mekanisme) · `PROPOSED` (path) |
+| `GET` | `/api/v1/meta/study-programs` | Daftar master `program_studi` aktif dengan filter opsional `?fakultas_id=` (cascading dropdown). | Publik | `DECIDED` (mekanisme) · `PROPOSED` (path) |
+| `GET` | `/api/v1/meta/locations` | Daftar master `lokasi_kejadian` aktif (`nama_gedung`, `lantai`) untuk opsi "Lokasi terdaftar". | Publik | `DECIDED` (mekanisme) · `PROPOSED` (path) |
+| `GET` | `/api/v1/meta/target-units` | Daftar master `unit_tujuan` aktif untuk filter & referensi ML/Komisi I. | Publik / Internal | `PROPOSED` |
+| `GET`/`POST`/`PATCH`/`DELETE` | `/api/v1/admin/meta/{faculties,study-programs,locations,categories,target-units}` | CRUD penuh seluruh master data (tambah/ubah/nonaktif/soft-delete). Data operasional awal dibiarkan kosong untuk diisi Admin Super. | `CurrentUser` + role **`super_admin`** + CSRF | `DECIDED` (kewenangan `super_admin`) · `PROPOSED` (path) |
 
-### 5.2 Aspirations Intake, Attachment & ML Classification HITL `[Planned]`
+*(Master `kampus` dihapus dari kontrak target karena telah diwakilkan oleh `lokasi_kejadian`.)*
+
+### 5.2 Pengajuan, Pelacakan 2 Faktor, Riwayat Akun & Publikasi Aspirasi `[Planned]`
+
+#### A. Ringkasan Endpoint Publik & Akun Mahasiswa
+
+| Method | Path Usulan | Tujuan | Aktor / Auth & Rate Limit | Status |
+| :--- | :--- | :--- | :--- | :---: |
+| `POST` | `/api/v1/public/aspirations` | Pengajuan aspirasi (3 model pengiriman) + verifikasi CAPTCHA Cloudflare Turnstile + upload biner opsional ≤ 5 MB + simpan `ip_pengirim_hash` (retensi 30h) + pemicu inferensi ML (*graceful degradation*) + terbitkan nomor tiket (& `kode_akses` 1x bila tanpa login). | Publik / Opsional sesi login + CSRF bila login; RL `5/15minute` | `[Planned]` (`DECIDED`) |
+| `POST` | `/api/v1/public/aspirations/track` | Pelacakan 2 faktor tanpa login dengan body JSON `{ kode_pelacakan, kode_akses }` (verifikasi hash *constant-time*, aktif hingga `Selesai + 30 hari`). | Publik; RL `30/minute` + batas gagal per tiket | `[Planned]` (`DECIDED` 2 faktor · `PROPOSED` metode `POST`) |
+| `GET` | `/api/v1/my/aspirations` & `/{id}` | Daftar & detail riwayat aspirasi permanen milik mahasiswa yang login (`pelapor_id == current_user.id`, termasuk kiriman anonim milik sendiri). | `CurrentUser` (`mahasiswa`/`anggota`/`koordinator`) | `[Planned]` (`DECIDED` riwayat permanen · `PROPOSED` path) |
+| `GET` | `/api/v1/public/aspirations` | Publikasi aduan (`/aspirasi/progres`): hanya baris **`is_publik = true`** terpaginasi, fokus pada *workflow tracking* tindakan Komisi I (`tampil_publik = true`), nol PII/email/WA/kode akses/info rahasia. | Publik; RL global | `[Planned]` (`DECIDED`) |
+| `GET` | `/api/v1/public/aspirations/statistics` | Statistik agregat publik (`/aspirasi/statistik`), zero PII. | Publik; RL global | `[Planned]` |
+| `POST` | `/api/v1/public/aspirations/{ticketCode}/survey` | Survei kepuasan (bintang `1..5` + ulasan opsional) maks. 1x pasca-`Selesai`. Diverifikasi via sesi akun (`pelapor_id == user.id`) atau `kode_akses` dalam 30 hari pasca-`Selesai`. | Pemilik terverifikasi (Akun atau Tiket + Kode Akses) | `[Planned]` (`DECIDED` resolusi `OPEN-04`) |
+
+#### B. Spesifikasi Kontrak Target `POST /api/v1/public/aspirations` (`[Planned]`)
+- **Content-Type:** `multipart/form-data` (wajib saat mengirim file `attachment`) atau `application/json` (tanpa file).
+- **Field Request Target:**
+  - `judul` (`string`, wajib, `8..255`), `isi` (`string`, wajib, `25..10000`), `captcha_token` (`string`, wajib — diverifikasi ke Cloudflare Turnstile sebelum simpan).
+  - **Tanpa input kategori:** `kategori_id` **tidak** diterima pada endpoint ini (`DECIDED`).
+  - **Lokasi Kejadian (Opsional — 3 Pilihan Eksklusif):** `lokasi_id?` (`int`, FK aktif ke `lokasi_kejadian.id`) **atau** `lokasi_lainnya?` (`string`, `3..200`), **atau** keduanya `null` (tidak ada lokasi terkait). Mengirim keduanya bersamaan → `422 INVALID_LOCATION_COMBINATION`.
+  - `tanggal_kejadian?` (`date`, opsional, `<= hari ini`; bila kosong mengacu `created_at`).
+  - `is_anonymous` (`boolean`, default `false`).
+  - **Model 1 — Anonim (`is_anonymous = true`):** `email_pelapor?` (opsional, bila diisi wajib format `nim@student.ums.ac.id`), `whatsapp_pelapor?` (opsional); `nama_pelapor`, `nim_pelapor`, `fakultas_id`, `program_studi_id` boleh `null`. Bila pengguna login + anonim, `pelapor_id` tetap terisi namun identitas pribadi disensor dari petugas/API/ekspor/dashboard.
+  - **Model 2 — Non-Anonim Tanpa Login (`is_anonymous = false`, tanpa sesi):** Wajib `nama_pelapor`, `nim_pelapor`, `email_pelapor` (`nim@student.ums.ac.id` dan local-part wajib cocok dengan `nim_pelapor`), `whatsapp_pelapor`; `fakultas_id` & `program_studi_id` opsional (bila keduanya diisi wajib konsisten).
+  - **Model 3 — Non-Anonim Dengan Login (`is_anonymous = false`, cookie sesi + CSRF valid):** Identitas & kontak di-autofill otomatis dari profil akun pendaftaran (`pelapor_id = user.id`).
+  - `attachment?` (file biner opsional, ≤ `5 MB`, ekstensi `jpg/jpeg/png/webp/pdf` + verifikasi *magic bytes*, disimpan UUID privat di luar webroot).
+- **Contoh Response Target `201 Created` (Pengiriman Tanpa Login) `[Contoh Data Fiktif]`:**
+```json
+{
+  "id": 101,
+  "kode_pelacakan": "ASP-UMS-2026-0001",
+  "kode_akses": "KODE-ACAK-SATU-KALI-CONTOH",
+  "kode_akses_notice": "Simpan nomor tiket dan kode akses rahasia ini. Kode akses hanya ditampilkan satu kali dan berlaku hingga 30 hari setelah aspirasi selesai.",
+  "status": "Diterima",
+  "status_verifikasi": "menunggu_verifikasi",
+  "is_anonymous": true,
+  "is_publik": false,
+  "ml_status": "gagal",
+  "lampiran_count": 1,
+  "created_at": "2026-12-01T10:00:00Z",
+  "message": "Aspirasi berhasil dikirim."
+}
+```
+*(Catatan: Field `kode_akses` hanya dikembalikan pada Model 1 tanpa login & Model 2, dan **bernilai `null` / tidak diterbitkan** pada pengiriman dengan login karena pelapor melacak melalui riwayat akunnya. Format `ASP-UMS-2026-0001` berstatus `PROPOSED`.)*
+- **Error Status Codes Target:** `400` (`BAD_REQUEST`, `FILE_UPLOAD_ERROR`, `CAPTCHA_REQUIRED`), `404` (`LOCATION_NOT_FOUND`, `FACULTY_NOT_FOUND`, `STUDY_PROGRAM_NOT_FOUND`), `413` (`PAYLOAD_TOO_LARGE`), `415` (`UNSUPPORTED_MEDIA_TYPE`), `422` (`VALIDATION_ERROR`, `CAPTCHA_INVALID`, `INVALID_STUDENT_EMAIL`, `EMAIL_NIM_MISMATCH`, `INVALID_LOCATION_COMBINATION`, `FACULTY_STUDY_PROGRAM_MISMATCH`), `429` (`RATE_LIMIT_EXCEEDED`), `500` (`DATABASE_ERROR`), `503` (`SERVICE_UNAVAILABLE`, `CAPTCHA_UNAVAILABLE`).
+
+#### C. Spesifikasi Kontrak Target `POST /api/v1/public/aspirations/track` (`[Planned — PROPOSED Metode POST]`)
+- **Request Body:** `{ "kode_pelacakan": "ASP-UMS-2026-0001", "kode_akses": "KODE-ACAK-SATU-KALI-CONTOH" }`.
+- **Perilaku Keamanan:** Verifikasi *constant-time* terhadap `kode_akses_hash`, menolak bila kedaluwarsa (`NOW_UTC > selesai_pada + 30 hari` → `410 ACCESS_CODE_EXPIRED`), menolak pasangan salah (`401 ACCESS_CODE_INVALID` / `404 TICKET_NOT_FOUND` seragam atau terkontrol tanpa log `kode_akses`), dan tidak pernah mengembalikan identitas pelapor, email, WhatsApp, `kode_akses_hash`, `ip_pengirim_hash`, catatan internal (`tampil_publik = false`), maupun prediksi ML mentah.
+- **Contoh Response Target `200 OK` `[Contoh Data Fiktif]`:**
+```json
+{
+  "item": {
+    "kode_pelacakan": "ASP-UMS-2026-0001",
+    "judul": "Contoh Ringkasan Aspirasi",
+    "kategori": null,
+    "unit_tujuan": null,
+    "status": "Diterima",
+    "status_verifikasi": "menunggu_verifikasi",
+    "status_publik": "Menunggu Verifikasi",
+    "progress_percent": 25,
+    "is_publik": false,
+    "ringkasan_terakhir": "Aspirasi berhasil diterima dan masuk ke antrean verifikasi Komisi I DPM UMS.",
+    "created_at": "2026-12-01T10:00:00Z",
+    "updated_at": "2026-12-01T10:00:00Z"
+  },
+  "public_timeline": [
+    {
+      "id": 1,
+      "status": "Diterima",
+      "status_verifikasi": "menunggu_verifikasi",
+      "aksi_label": "Aspirasi Diterima",
+      "catatan_publik": "Aspirasi berhasil diterima dan masuk ke antrean verifikasi Komisi I DPM UMS.",
+      "created_at": "2026-12-01T10:00:00Z"
+    }
+  ],
+  "survey_submitted": false,
+  "can_submit_survey": false
+}
+```
+
+### 5.3 Aspirations Intake, Visibility, Attachment & ML Classification HITL `[Planned]`
 
 | Method | Path Usulan | Tujuan | Aktor / Permission Target | Status |
 | :--- | :--- | :--- | :--- | :---: |
-| `GET` | `/api/v1/dashboard/aspirations` | Daftar & filter seluruh aspirasi masuk Komisi I terpaginasi (`/dashboard/aspirasi`). | `CurrentUser` + `aspiration.view` (`koordinator`) | `[Planned]` |
+| `GET` | `/api/v1/dashboard/aspirations` | Daftar & filter aspirasi masuk Komisi I terpaginasi (`/dashboard/aspirasi`); menyembunyikan identitas & kontak pada baris anonim di daftar. | `CurrentUser` + `aspiration.view` (`koordinator`) | `[Planned]` |
 | `POST` | `/api/v1/dashboard/aspirations` | Pencatatan aspirasi manual langsung oleh pengurus dari dashboard *(hadir di frontend prototype)*. | `CurrentUser` + `aspiration.create` / `aspiration.verify` + CSRF | `[Planned]` |
-| `GET` | `/api/v1/dashboard/aspirations/{id}` | Detail aspirasi lengkap, 3 rekomendasi ML tanpa confidence %, riwayat koreksi & verifikasi. | `CurrentUser` + `aspiration.view` | `[Planned]` |
-| `PATCH` | `/api/v1/dashboard/aspirations/{id}` | Verifikasi intake (`accept`, `request_info`, `reject`) dan/atau validasi/koreksi klasifikasi ML (`validate_classification`). *(Dapat dipecah ke `.../classification` jika diperlukan.)* | `CurrentUser` + `aspiration.verify` / `classification.validate` + CSRF | `[Planned]` |
+| `GET` | `/api/v1/dashboard/aspirations/{id}` | Detail aspirasi lengkap, 3 rekomendasi ML tanpa confidence %, status inferensi ML, riwayat koreksi & verifikasi. Pada mode anonim, identitas pribadi disembunyikan; kontak sukarela (`email`/`whatsapp`) hanya dapat diakses sesuai kewenangan (`koordinator` & `anggota` PIC kasus terkait). | `CurrentUser` + `aspiration.view` | `[Planned]` |
+| `PATCH` | `/api/v1/dashboard/aspirations/{id}` | Verifikasi intake (`accept`, `request_info`, `reject`), pengaturan publikasi (`is_publik`, opsional `alasan_pembatasan_publik`), dan/atau validasi/koreksi klasifikasi ML (`validate_classification`). | `CurrentUser` + `aspiration.verify` / `classification.validate` + CSRF | `[Planned]` |
+| `POST` | `/api/v1/dashboard/aspirations/{id}/reclassify` | Memicu pemrosesan ulang (*retry*) klasifikasi ML saat `status_inferensi = 'gagal'` tanpa menghapus riwayat validasi petugas (`PROPOSED`). | `CurrentUser` + `classification.validate` + CSRF | `[Planned]` |
 | `POST` | `/api/v1/dashboard/aspirations/{id}/promote` | Promosi aspirasi terverifikasi menjadi Kasus Operasional (`nomor_kasus`, `tenggat_sla`, optional PIC). | `CurrentUser` + `aspiration.assign` + CSRF | `[Planned]` |
 | `GET` | `/api/v1/dashboard/attachments/{attachmentId}/download` | Unduhan biner lampiran privat di luar webroot dengan pemeriksaan kepemilikan kasus. | `CurrentUser` + `aspiration.view` atau `case.view_own` (BOLA PIC) | `[Planned]` |
 
-### 5.3 Cases, Workflow & Team Management `[Planned]`
+### 5.4 Cases, Workflow & Team Management `[Planned]`
 
 | Method | Path Usulan | Tujuan | Aktor / Permission Target | Status |
 | :--- | :--- | :--- | :--- | :---: |
@@ -664,7 +786,7 @@ Field yang dikembalikan pada `/login`, `/refresh`, dan `/me`:
 | `POST` | `/api/v1/dashboard/cases/{id}/assign` | Penetapan atau pengalihan PIC anggota (`riwayat_penugasan` + `riwayat_status`). | `CurrentUser` + `aspiration.assign` + CSRF | `[Planned]` |
 | `GET` | `/api/v1/dashboard/team` | Direktori tim, utilisasi kapasitas aktif, dan statistik kinerja per anggota per periode. | `CurrentUser` + `dashboard.view` (`koordinator`) | `[Planned]` |
 
-### 5.4 Advocacy, Dashboard Summary, Reports & Lanjutan `[Planned]`
+### 5.5 Advocacy, Dashboard Summary, Reports & Lanjutan `[Planned]`
 
 | Method | Path Usulan | Tujuan | Aktor / Permission Target | Status |
 | :--- | :--- | :--- | :--- | :---: |

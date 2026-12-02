@@ -1,7 +1,90 @@
+from datetime import date, datetime, timedelta, timezone
+import hashlib
+import math
+import re
+import secrets
+from typing import List, Optional
+
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.aspirations.repository import CategoryRepository
-from app.modules.aspirations.schemas import CategoryListResponse, CategoryResponse
+from app.core.captcha import CaptchaVerifier
+from app.core.config import settings
+from app.core.exceptions import (
+    ConflictException,
+    GoneException,
+    NotFoundException,
+    RateLimitExceededException,
+    UnauthorizedException,
+    ValidationException,
+)
+from app.core.logging import get_logger
+from app.core.rate_limiter import default_rate_limiter, parse_rate_limit
+from app.core.response import PaginationMeta
+from app.core.security import (
+    generate_access_code,
+    hash_access_code,
+    hash_client_ip,
+    verify_access_code,
+)
+from app.modules.aspirations.attachments import (
+    PreparedAttachment,
+    cleanup_private_attachment,
+    write_private_attachment,
+)
+from app.modules.aspirations.models import (
+    Aspirasi,
+    Lampiran,
+    ModeIdentitas,
+    StatusAspirasi,
+    StatusVerifikasi,
+    TipeLampiran,
+    UrgensiAspirasi,
+)
+from app.modules.aspirations.privacy import (
+    can_submit_survey,
+    is_access_code_expired,
+    map_public_status_and_progress,
+)
+from app.modules.aspirations.repository import (
+    AspirationRepository,
+    CategoryRepository,
+    MasterLookupRepository,
+)
+from app.modules.aspirations.schemas import (
+    CategoryListResponse,
+    CategoryResponse,
+    MyAspirationDetailResponse,
+    MyAspirationListResponse,
+    MyAspirationSummaryResponse,
+    PublicAspirationCreateRequest,
+    PublicAspirationCreateResponse,
+    PublicFeedItemResponse,
+    PublicFeedListResponse,
+    PublicTimelineItemResponse,
+    PublicTrackItemResponse,
+    PublicTrackRequest,
+    PublicTrackResponse,
+)
+from app.modules.users.models import Pengguna
+from app.modules.workflow.models import RiwayatStatus
+
+logger = get_logger(__name__)
+
+_NIM_PATTERN = re.compile(r"^[A-Za-z0-9._\-]{3,30}$")
+_UMS_STUDENT_EMAIL_PATTERN = re.compile(r"^([a-z0-9._\-]{3,30})@student\.ums\.ac\.id$")
+_WHATSAPP_PATTERN = re.compile(r"^[0-9+\-\s()]{8,30}$")
+_TICKET_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+_MAX_TICKET_GENERATION_ATTEMPTS = 5
+_WIB_TZ = timezone(timedelta(hours=7))
+
+_KODE_AKSES_NOTICE = (
+    "Simpan nomor tiket dan kode akses rahasia ini. Kode akses hanya ditampilkan satu kali "
+    "dan berlaku hingga 30 hari setelah aspirasi selesai."
+)
+_INITIAL_TIMELINE_NOTE = (
+    "Aspirasi berhasil diterima dan masuk ke antrean verifikasi Komisi I DPM UMS."
+)
 
 
 class CategoryService:
@@ -13,4 +96,688 @@ class CategoryService:
         records = await CategoryRepository.list_active(session)
         return CategoryListResponse(
             categories=[CategoryResponse.model_validate(record) for record in records]
+        )
+
+
+def _validate_student_email(raw_email: str) -> tuple[str, str]:
+    """Validate `<nim>@student.ums.ac.id` format and return `(normalized_email, email_nim_local)`."""
+    normalized = raw_email.strip().lower()
+    match = _UMS_STUDENT_EMAIL_PATTERN.match(normalized)
+    if not match:
+        raise ValidationException(
+            message="Email mahasiswa harus menggunakan format resmi nim@student.ums.ac.id.",
+            code="INVALID_STUDENT_EMAIL",
+        )
+    return normalized, match.group(1)
+
+
+def _validate_whatsapp(raw_wa: str) -> str:
+    cleaned = raw_wa.strip()
+    digits = "".join(ch for ch in cleaned if ch.isdigit())
+    if not _WHATSAPP_PATTERN.match(cleaned) or len(digits) < 8:
+        raise ValidationException(
+            message="Nomor WhatsApp tidak valid (minimal 8 digit, 8-30 karakter).",
+            code="VALIDATION_ERROR",
+        )
+    return cleaned
+
+
+def _validate_nim(raw_nim: str) -> str:
+    cleaned = raw_nim.strip()
+    if not _NIM_PATTERN.match(cleaned):
+        raise ValidationException(
+            message="Format NIM mahasiswa tidak valid (3-30 karakter alfanumerik).",
+            code="VALIDATION_ERROR",
+        )
+    return cleaned
+
+
+def _build_public_timeline(aspiration: Aspirasi) -> List[PublicTimelineItemResponse]:
+    """Return strictly `tampil_publik=True` and non-deleted timeline rows ordered chronologically."""
+    rows = [
+        row
+        for row in (aspiration.riwayat_status or [])
+        if row.tampil_publik and row.deleted_at is None
+    ]
+    rows.sort(key=lambda r: (r.created_at, r.id))
+    return [
+        PublicTimelineItemResponse(
+            id=row.id,
+            status=row.status.value,
+            status_verifikasi=row.status_verifikasi,
+            aksi_label=row.aksi_label,
+            catatan_publik=row.catatan_publik,
+            created_at=row.created_at,
+        )
+        for row in rows
+    ]
+
+
+def _ticket_rate_limit_bucket(kode_pelacakan: str) -> str:
+    digest = hashlib.sha256(kode_pelacakan.strip().upper().encode("utf-8")).hexdigest()[:32]
+    return f"public_track_ticket:{digest}"
+
+
+class AspirationService:
+    """Core business service for aspiration submission, 2FA tracking, public feed, and account history."""
+
+    @staticmethod
+    def generate_ticket_code(*, year: Optional[int] = None) -> str:
+        """Generate a unique, concurrency-safe, non-enumerable ticket code (`PROPOSED` P-01 format)."""
+        target_year = year or datetime.now(_WIB_TZ).year
+        suffix = "".join(secrets.choice(_TICKET_ALPHABET) for _ in range(8))
+        return f"ASP-UMS-{target_year}-{suffix}"
+
+    @staticmethod
+    async def _run_post_submit_hook(aspiration_id: int) -> str:
+        """Isolated post-commit downstream hook (placeholder for future ML wave; never affects DB save)."""
+        _ = aspiration_id
+        return "pending"
+
+    @staticmethod
+    async def _validate_and_resolve_location(
+        session: AsyncSession,
+        payload: PublicAspirationCreateRequest,
+    ) -> tuple[Optional[int], Optional[str]]:
+        if payload.lokasi_id is not None and payload.lokasi_lainnya is not None:
+            raise ValidationException(
+                message="Pilih salah satu: lokasi terdaftar atau lokasi lainnya, tidak boleh keduanya.",
+                code="INVALID_LOCATION_COMBINATION",
+            )
+        if payload.lokasi_id is not None:
+            lokasi = await MasterLookupRepository.get_active_lokasi(session, payload.lokasi_id)
+            if lokasi is None:
+                raise NotFoundException(
+                    message="Lokasi kejadian terdaftar tidak ditemukan atau tidak aktif.",
+                    code="LOCATION_NOT_FOUND",
+                )
+            return lokasi.id, None
+        if payload.lokasi_lainnya is not None:
+            if len(payload.lokasi_lainnya) < 3:
+                raise ValidationException(
+                    message="Lokasi lainnya minimal 3 karakter.",
+                    code="VALIDATION_ERROR",
+                )
+            return None, payload.lokasi_lainnya
+        return None, None
+
+    @staticmethod
+    async def _validate_and_resolve_faculty_prodi(
+        session: AsyncSession,
+        *,
+        fakultas_id: Optional[int],
+        program_studi_id: Optional[int],
+    ) -> tuple[Optional[int], Optional[int]]:
+        resolved_fakultas_id = fakultas_id
+        resolved_prodi_id = program_studi_id
+
+        if resolved_fakultas_id is not None:
+            fak = await MasterLookupRepository.get_active_fakultas(session, resolved_fakultas_id)
+            if fak is None:
+                raise NotFoundException(
+                    message="Fakultas tidak ditemukan atau tidak aktif.",
+                    code="FACULTY_NOT_FOUND",
+                )
+
+        if resolved_prodi_id is not None:
+            prodi = await MasterLookupRepository.get_active_program_studi(
+                session,
+                resolved_prodi_id,
+            )
+            if prodi is None:
+                raise NotFoundException(
+                    message="Program studi tidak ditemukan atau tidak aktif.",
+                    code="STUDY_PROGRAM_NOT_FOUND",
+                )
+            if resolved_fakultas_id is not None and prodi.fakultas_id != resolved_fakultas_id:
+                raise ValidationException(
+                    message="Program studi yang dipilih tidak sesuai dengan fakultas yang dipilih.",
+                    code="FACULTY_STUDY_PROGRAM_MISMATCH",
+                )
+            if resolved_fakultas_id is None:
+                parent_fak = await MasterLookupRepository.get_active_fakultas(
+                    session,
+                    prodi.fakultas_id,
+                )
+                if parent_fak is None:
+                    raise NotFoundException(
+                        message="Fakultas induk program studi tidak aktif.",
+                        code="FACULTY_NOT_FOUND",
+                    )
+                resolved_fakultas_id = parent_fak.id
+
+        return resolved_fakultas_id, resolved_prodi_id
+
+    @classmethod
+    async def _resolve_identity_fields(
+        cls,
+        session: AsyncSession,
+        payload: PublicAspirationCreateRequest,
+        current_user: Optional[Pengguna],
+    ) -> dict:
+        """Enforce the 3 decided submission identity models server-side (business-rules.md §3)."""
+        # Model 1 (a & b): Anonymous (with or without login)
+        if payload.is_anonymous:
+            email_val: Optional[str] = None
+            wa_val: Optional[str] = None
+            if payload.email_pelapor is not None:
+                email_val, _ = _validate_student_email(payload.email_pelapor)
+            if payload.whatsapp_pelapor is not None:
+                wa_val = _validate_whatsapp(payload.whatsapp_pelapor)
+            return {
+                "mode_identitas": ModeIdentitas.ANONIM,
+                "pelapor_id": current_user.id if current_user is not None else None,
+                "nama_pelapor": None,
+                "nim_pelapor": None,
+                "email_pelapor": email_val,
+                "whatsapp_pelapor": wa_val,
+                "fakultas_id": None,
+                "program_studi_id": None,
+            }
+
+        # Model 3: Non-Anonymous WITH Login (auto-fill from account + optional profil_mahasiswa)
+        if current_user is not None:
+            mhs_profile = (
+                current_user.profil_mahasiswa
+                if (
+                    current_user.profil_mahasiswa is not None
+                    and current_user.profil_mahasiswa.deleted_at is None
+                )
+                else None
+            )
+            profile_fak_id = mhs_profile.fakultas_id if mhs_profile is not None else None
+            profile_prodi_id = mhs_profile.program_studi_id if mhs_profile is not None else None
+            profile_wa = mhs_profile.nomor_whatsapp if mhs_profile is not None else None
+
+            candidate_fak = profile_fak_id if profile_fak_id is not None else payload.fakultas_id
+            candidate_prodi = (
+                profile_prodi_id if profile_prodi_id is not None else payload.program_studi_id
+            )
+            fakultas_id, prodi_id = await cls._validate_and_resolve_faculty_prodi(
+                session,
+                fakultas_id=candidate_fak,
+                program_studi_id=candidate_prodi,
+            )
+
+            wa_val = profile_wa
+            if wa_val is None and payload.whatsapp_pelapor is not None:
+                wa_val = _validate_whatsapp(payload.whatsapp_pelapor)
+
+            return {
+                "mode_identitas": ModeIdentitas.TERIDENTIFIKASI,
+                "pelapor_id": current_user.id,
+                "nama_pelapor": current_user.nama,
+                "nim_pelapor": current_user.nomor_induk,
+                "email_pelapor": current_user.email.strip().lower(),
+                "whatsapp_pelapor": wa_val,
+                "fakultas_id": fakultas_id,
+                "program_studi_id": prodi_id,
+            }
+
+        # Model 2: Non-Anonymous WITHOUT Login (strict mandatory Nama, NIM, matching UMS Email, WA)
+        if not payload.nama_pelapor or len(payload.nama_pelapor) < 2:
+            raise ValidationException(
+                message="Nama lengkap wajib diisi minimal 2 karakter untuk pengajuan non-anonim.",
+                code="VALIDATION_ERROR",
+            )
+        if not payload.nim_pelapor:
+            raise ValidationException(
+                message="NIM wajib diisi untuk pengajuan non-anonim tanpa login.",
+                code="VALIDATION_ERROR",
+            )
+        nim_clean = _validate_nim(payload.nim_pelapor)
+
+        if not payload.email_pelapor:
+            raise ValidationException(
+                message="Email mahasiswa UMS wajib diisi untuk pengajuan non-anonim tanpa login.",
+                code="INVALID_STUDENT_EMAIL",
+            )
+        email_clean, email_local_nim = _validate_student_email(payload.email_pelapor)
+        if email_local_nim != nim_clean.lower():
+            raise ValidationException(
+                message="NIM pada email mahasiswa tidak sesuai dengan NIM yang diinput.",
+                code="EMAIL_NIM_MISMATCH",
+            )
+
+        if not payload.whatsapp_pelapor:
+            raise ValidationException(
+                message="Nomor WhatsApp aktif wajib diisi untuk pengajuan non-anonim tanpa login.",
+                code="VALIDATION_ERROR",
+            )
+        wa_clean = _validate_whatsapp(payload.whatsapp_pelapor)
+
+        fakultas_id, prodi_id = await cls._validate_and_resolve_faculty_prodi(
+            session,
+            fakultas_id=payload.fakultas_id,
+            program_studi_id=payload.program_studi_id,
+        )
+        return {
+            "mode_identitas": ModeIdentitas.TERIDENTIFIKASI,
+            "pelapor_id": None,
+            "nama_pelapor": payload.nama_pelapor,
+            "nim_pelapor": nim_clean,
+            "email_pelapor": email_clean,
+            "whatsapp_pelapor": wa_clean,
+            "fakultas_id": fakultas_id,
+            "program_studi_id": prodi_id,
+        }
+
+    @classmethod
+    async def submit_aspiration(
+        cls,
+        session: AsyncSession,
+        *,
+        payload: PublicAspirationCreateRequest,
+        captcha_verifier: CaptchaVerifier,
+        current_user: Optional[Pengguna],
+        client_ip: Optional[str],
+        prepared_attachment: Optional[PreparedAttachment] = None,
+    ) -> PublicAspirationCreateResponse:
+        """Validate CAPTCHA & rules, persist aspiration atomically, then invoke isolated post-commit hook."""
+        # 1. Server-side CAPTCHA verification BEFORE any DB write or file persistence
+        await captcha_verifier.verify(payload.captcha_token, remote_ip=client_ip)
+
+        # 2. Validate incident date (optional; must not be in the future)
+        if payload.tanggal_kejadian is not None:
+            today_wib = datetime.now(_WIB_TZ).date()
+            if payload.tanggal_kejadian > today_wib:
+                raise ValidationException(
+                    message="Tanggal kejadian tidak boleh melebihi tanggal hari ini.",
+                    code="VALIDATION_ERROR",
+                )
+
+        # 3. Validate 3-option location & 3 identity models
+        lokasi_id, lokasi_lainnya = await cls._validate_and_resolve_location(session, payload)
+        identity = await cls._resolve_identity_fields(session, payload, current_user)
+
+        # 4. Generate secret access code ONLY for non-login submissions (stored hashed via HMAC-SHA256)
+        raw_access_code: Optional[str] = None
+        access_code_hash: Optional[str] = None
+        if current_user is None:
+            raw_access_code = generate_access_code()
+            access_code_hash = hash_access_code(raw_access_code)
+
+        ip_hash = hash_client_ip(client_ip)
+
+        # 5. Persist binary attachment outside webroot (cleaned up automatically if DB commit fails)
+        written_attachment_path = None
+        if prepared_attachment is not None:
+            written_attachment_path = write_private_attachment(prepared_attachment)
+
+        # 6. Atomic DB transaction with concurrency-safe savepoint retry on unique ticket collision
+        saved_aspiration: Optional[Aspirasi] = None
+        try:
+            for attempt in range(1, _MAX_TICKET_GENERATION_ATTEMPTS + 1):
+                candidate_ticket = cls.generate_ticket_code()
+                aspiration_row = Aspirasi(
+                    kode_pelacakan=candidate_ticket,
+                    judul=payload.judul,
+                    isi=payload.isi,
+                    mode_identitas=identity["mode_identitas"],
+                    is_rahasia=False,  # PROPOSED — never activated as final rule in Wave 4.2
+                    is_publik=False,   # DECIDED — privacy by default
+                    nama_pelapor=identity["nama_pelapor"],
+                    nim_pelapor=identity["nim_pelapor"],
+                    email_pelapor=identity["email_pelapor"],
+                    whatsapp_pelapor=identity["whatsapp_pelapor"],
+                    fakultas_id=identity["fakultas_id"],
+                    program_studi_id=identity["program_studi_id"],
+                    lokasi_id=lokasi_id,
+                    lokasi_lainnya=lokasi_lainnya,
+                    tanggal_kejadian=payload.tanggal_kejadian,
+                    kode_akses_hash=access_code_hash,
+                    kode_akses_expires_at=None,
+                    ip_pengirim_hash=ip_hash,
+                    kategori_id=None,  # DECIDED — student never picks category; ML/HITL assigns later
+                    pelapor_id=identity["pelapor_id"],
+                    status_verifikasi=StatusVerifikasi.MENUNGGU_VERIFIKASI,
+                    status=StatusAspirasi.DITERIMA,
+                    urgensi=UrgensiAspirasi.SEDANG,
+                    catatan_terakhir=_INITIAL_TIMELINE_NOTE,
+                )
+                initial_history = RiwayatStatus(
+                    pengguna_id=None,
+                    status=StatusAspirasi.DITERIMA,
+                    status_verifikasi=StatusVerifikasi.MENUNGGU_VERIFIKASI.value,
+                    aksi_label="Aspirasi Diterima",
+                    catatan_publik=_INITIAL_TIMELINE_NOTE,
+                    tampil_publik=True,
+                )
+                attachment_row = (
+                    Lampiran(
+                        nama_file=prepared_attachment.original_filename,
+                        storage_key=prepared_attachment.storage_key,
+                        url_file=None,
+                        mime_type=prepared_attachment.mime_type,
+                        ukuran_kb=prepared_attachment.ukuran_kb,
+                        tipe_lampiran=TipeLampiran.BUKTI_PELAPOR,
+                    )
+                    if prepared_attachment is not None
+                    else None
+                )
+                try:
+                    async with session.begin_nested():
+                        saved_aspiration = await AspirationRepository.create_aspiration_bundle(
+                            session,
+                            aspiration=aspiration_row,
+                            initial_history=initial_history,
+                            attachment=attachment_row,
+                        )
+                    break
+                except IntegrityError as exc:
+                    err_msg = str(exc.orig or exc).lower()
+                    is_ticket_collision = (
+                        "uq_aspirasi_tiket" in err_msg or "kode_pelacakan" in err_msg
+                    )
+                    if is_ticket_collision and attempt < _MAX_TICKET_GENERATION_ATTEMPTS:
+                        logger.warning(
+                            "Ticket code collision encountered on attempt=%d; retrying",
+                            attempt,
+                        )
+                        continue
+                    if is_ticket_collision:
+                        raise ConflictException(
+                            message="Gagal menghasilkan nomor tiket unik. Silakan coba lagi.",
+                            code="TICKET_GENERATION_CONFLICT",
+                        ) from exc
+                    raise
+
+            await session.commit()
+            assert saved_aspiration is not None
+            await session.refresh(saved_aspiration)
+        except Exception:
+            await session.rollback()
+            cleanup_private_attachment(written_attachment_path)
+            raise
+
+        # Log strictly non-sensitive metadata (NEVER log PII, content, kode_akses, or captcha_token)
+        logger.info(
+            "Aspiration submitted successfully (aspiration_id=%d, mode=%s, has_account=%s, has_attachment=%s)",
+            saved_aspiration.id,
+            saved_aspiration.mode_identitas.value,
+            saved_aspiration.pelapor_id is not None,
+            prepared_attachment is not None,
+        )
+
+        # 7. Run isolated post-commit downstream hook (failure NEVER rolls back saved aspiration)
+        ml_status = "pending"
+        try:
+            ml_status = await cls._run_post_submit_hook(saved_aspiration.id)
+        except Exception as exc:
+            ml_status = "deferred"
+            logger.error(
+                "Post-submit downstream processing failed after DB commit (aspiration_id=%d, exc_type=%s)",
+                saved_aspiration.id,
+                type(exc).__name__,
+            )
+
+        return PublicAspirationCreateResponse(
+            id=saved_aspiration.id,
+            kode_pelacakan=saved_aspiration.kode_pelacakan,
+            kode_akses=raw_access_code,
+            kode_akses_notice=_KODE_AKSES_NOTICE if raw_access_code is not None else None,
+            status=saved_aspiration.status.value,
+            status_verifikasi=saved_aspiration.status_verifikasi.value,
+            is_anonymous=saved_aspiration.is_anonymous,
+            is_publik=saved_aspiration.is_publik,
+            ml_status=ml_status,
+            lampiran_count=1 if prepared_attachment is not None else 0,
+            created_at=saved_aspiration.created_at,
+            message="Aspirasi berhasil dikirim.",
+        )
+
+    @staticmethod
+    async def track_by_ticket_and_code(
+        session: AsyncSession,
+        payload: PublicTrackRequest,
+    ) -> PublicTrackResponse:
+        """Verify 2-factor ticket + hashed access code with per-ticket brute-force protection & 30d expiry."""
+        ticket_bucket = _ticket_rate_limit_bucket(payload.kode_pelacakan)
+        ticket_rule = parse_rate_limit(settings.RATE_LIMIT_PUBLIC_TRACK_TICKET)
+
+        # Fail closed (503) if Redis unavailable; 429 if per-ticket failure quota exceeded
+        peek_decision = await default_rate_limiter.peek(ticket_bucket, ticket_rule)
+        if not peek_decision.allowed:
+            raise RateLimitExceededException(
+                message="Terlalu banyak percobaan kode akses gagal untuk tiket ini. Silakan coba lagi nanti.",
+                retry_after_seconds=peek_decision.retry_after_seconds,
+            )
+
+        aspiration = await AspirationRepository.get_by_ticket_for_tracking(
+            session,
+            payload.kode_pelacakan,
+        )
+        stored_hash = aspiration.kode_akses_hash if aspiration is not None else None
+        is_valid_code = verify_access_code(payload.kode_akses, stored_hash)
+
+        if aspiration is None or not is_valid_code:
+            hit_decision = await default_rate_limiter.check(ticket_bucket, ticket_rule)
+            logger.warning("Public 2FA aspiration tracking verification failed")
+            if not hit_decision.allowed:
+                raise RateLimitExceededException(
+                    message="Terlalu banyak percobaan kode akses gagal untuk tiket ini. Silakan coba lagi nanti.",
+                    retry_after_seconds=hit_decision.retry_after_seconds,
+                )
+            raise UnauthorizedException(
+                message="Nomor tiket atau kode akses rahasia tidak valid.",
+                code="ACCESS_CODE_INVALID",
+            )
+
+        # Valid ticket & access code -> clear failure bucket before checking expiration
+        await default_rate_limiter.clear(ticket_bucket)
+
+        if is_access_code_expired(aspiration):
+            raise GoneException(
+                message=(
+                    "Kode akses pelacakan telah kedaluwarsa (melebihi 30 hari setelah aspirasi selesai). "
+                    "Data aspirasi tetap tersimpan sebagai arsip."
+                ),
+                code="ACCESS_CODE_EXPIRED",
+            )
+
+        status_publik, progress_percent = map_public_status_and_progress(
+            aspiration.status_verifikasi,
+            aspiration.status,
+        )
+        public_timeline = _build_public_timeline(aspiration)
+        survey_submitted = (
+            aspiration.survei_kepuasan is not None
+            and aspiration.survei_kepuasan.deleted_at is None
+        )
+
+        return PublicTrackResponse(
+            item=PublicTrackItemResponse(
+                kode_pelacakan=aspiration.kode_pelacakan,
+                judul=aspiration.judul,
+                kategori=aspiration.kategori.nama if aspiration.kategori is not None else None,
+                unit_tujuan=aspiration.unit_tujuan,
+                status=aspiration.status.value,
+                status_verifikasi=aspiration.status_verifikasi.value,
+                status_publik=status_publik,
+                progress_percent=progress_percent,
+                is_publik=aspiration.is_publik,
+                ringkasan_terakhir=aspiration.catatan_terakhir,
+                created_at=aspiration.created_at,
+                updated_at=aspiration.updated_at,
+            ),
+            public_timeline=public_timeline,
+            survey_submitted=survey_submitted,
+            can_submit_survey=can_submit_survey(
+                aspiration,
+                survey_submitted=survey_submitted,
+                is_owner_session=False,
+            ),
+        )
+
+    @staticmethod
+    async def list_public_published(
+        session: AsyncSession,
+        *,
+        page: int,
+        limit: int,
+    ) -> PublicFeedListResponse:
+        """Return paginated published (`is_publik=True`) aspirations showing Commission I workflow only."""
+        records, total_items = await AspirationRepository.list_published_public(
+            session,
+            page=page,
+            limit=limit,
+        )
+        total_pages = math.ceil(total_items / limit) if total_items > 0 else 1
+        items: List[PublicFeedItemResponse] = []
+        for asp in records:
+            status_publik, progress_percent = map_public_status_and_progress(
+                asp.status_verifikasi,
+                asp.status,
+            )
+            items.append(
+                PublicFeedItemResponse(
+                    kode_pelacakan=asp.kode_pelacakan,
+                    judul=asp.judul,
+                    kategori=asp.kategori.nama if asp.kategori is not None else None,
+                    unit_tujuan=asp.unit_tujuan,
+                    status=asp.status.value,
+                    status_verifikasi=asp.status_verifikasi.value,
+                    status_publik=status_publik,
+                    progress_percent=progress_percent,
+                    ringkasan_terakhir=asp.catatan_terakhir,
+                    created_at=asp.created_at,
+                    updated_at=asp.updated_at,
+                    public_timeline=_build_public_timeline(asp),
+                )
+            )
+
+        return PublicFeedListResponse(
+            items=items,
+            meta=PaginationMeta(
+                page=page,
+                limit=limit,
+                total_items=total_items,
+                total_pages=total_pages,
+                has_next=page < total_pages,
+                has_prev=page > 1,
+            ),
+        )
+
+    @staticmethod
+    async def list_my_aspirations(
+        session: AsyncSession,
+        *,
+        current_user: Pengguna,
+        page: int,
+        limit: int,
+    ) -> MyAspirationListResponse:
+        """List permanent account aspiration history for the logged-in user (no 30-day expiry)."""
+        records, total_items = await AspirationRepository.list_by_reporter(
+            session,
+            reporter_id=current_user.id,
+            page=page,
+            limit=limit,
+        )
+        total_pages = math.ceil(total_items / limit) if total_items > 0 else 1
+        items: List[MyAspirationSummaryResponse] = []
+        for asp in records:
+            status_publik, progress_percent = map_public_status_and_progress(
+                asp.status_verifikasi,
+                asp.status,
+            )
+            active_attachments = [
+                att for att in (asp.lampiran or []) if att.deleted_at is None
+            ]
+            items.append(
+                MyAspirationSummaryResponse(
+                    id=asp.id,
+                    kode_pelacakan=asp.kode_pelacakan,
+                    judul=asp.judul,
+                    kategori=asp.kategori.nama if asp.kategori is not None else None,
+                    unit_tujuan=asp.unit_tujuan,
+                    status=asp.status.value,
+                    status_verifikasi=asp.status_verifikasi.value,
+                    status_publik=status_publik,
+                    progress_percent=progress_percent,
+                    is_anonymous=asp.is_anonymous,
+                    is_publik=asp.is_publik,
+                    tanggal_kejadian=asp.tanggal_kejadian,
+                    lampiran_count=len(active_attachments),
+                    created_at=asp.created_at,
+                    updated_at=asp.updated_at,
+                )
+            )
+
+        return MyAspirationListResponse(
+            items=items,
+            meta=PaginationMeta(
+                page=page,
+                limit=limit,
+                total_items=total_items,
+                total_pages=total_pages,
+                has_next=page < total_pages,
+                has_prev=page > 1,
+            ),
+        )
+
+    @staticmethod
+    async def get_my_aspiration_detail(
+        session: AsyncSession,
+        *,
+        current_user: Pengguna,
+        aspiration_id: int,
+    ) -> MyAspirationDetailResponse:
+        """Return detailed aspiration view strictly owned by the authenticated reporter."""
+        asp = await AspirationRepository.get_by_id_for_reporter(
+            session,
+            aspiration_id=aspiration_id,
+            reporter_id=current_user.id,
+        )
+        if asp is None:
+            raise NotFoundException(
+                message="Aspirasi tidak ditemukan pada riwayat akun Anda.",
+                code="ASPIRATION_NOT_FOUND",
+            )
+
+        status_publik, progress_percent = map_public_status_and_progress(
+            asp.status_verifikasi,
+            asp.status,
+        )
+        active_attachments = [
+            att for att in (asp.lampiran or []) if att.deleted_at is None
+        ]
+        lokasi_label: Optional[str] = None
+        if asp.lokasi is not None:
+            lokasi_label = (
+                f"{asp.lokasi.nama_gedung} - {asp.lokasi.lantai}"
+                if asp.lokasi.lantai
+                else asp.lokasi.nama_gedung
+            )
+        survey_submitted = (
+            asp.survei_kepuasan is not None and asp.survei_kepuasan.deleted_at is None
+        )
+
+        return MyAspirationDetailResponse(
+            id=asp.id,
+            kode_pelacakan=asp.kode_pelacakan,
+            judul=asp.judul,
+            isi=asp.isi,
+            kategori=asp.kategori.nama if asp.kategori is not None else None,
+            unit_tujuan=asp.unit_tujuan,
+            lokasi_id=asp.lokasi_id,
+            lokasi_label=lokasi_label,
+            lokasi_lainnya=asp.lokasi_lainnya,
+            tanggal_kejadian=asp.tanggal_kejadian,
+            status=asp.status.value,
+            status_verifikasi=asp.status_verifikasi.value,
+            status_publik=status_publik,
+            progress_percent=progress_percent,
+            is_anonymous=asp.is_anonymous,
+            is_publik=asp.is_publik,
+            ringkasan_terakhir=asp.catatan_terakhir,
+            lampiran_count=len(active_attachments),
+            public_timeline=_build_public_timeline(asp),
+            survey_submitted=survey_submitted,
+            can_submit_survey=can_submit_survey(
+                asp,
+                survey_submitted=survey_submitted,
+                is_owner_session=True,
+            ),
+            created_at=asp.created_at,
+            updated_at=asp.updated_at,
         )

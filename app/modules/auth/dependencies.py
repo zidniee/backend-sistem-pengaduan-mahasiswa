@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Optional
 
 from fastapi import Depends, Request
 
@@ -20,4 +20,22 @@ async def get_current_user(
     return user
 
 
+async def get_optional_current_user(
+    request: Request,
+    db: DatabaseSession,
+) -> Optional[Pengguna]:
+    """Resolve authenticated DB user when session cookie is present; return None for guests.
+
+    Fail-closed: if the access session cookie is present but invalid/revoked/expired,
+    raises 401/403 rather than silently downgrading an authenticated submission to guest.
+    """
+    raw_access_token = request.cookies.get(settings.ACCESS_COOKIE_NAME)
+    if raw_access_token is None or not raw_access_token.strip():
+        return None
+    user = await AuthService.authenticate_access_session(db, raw_access_token)
+    user_id_ctx.set(str(user.id))
+    return user
+
+
 CurrentUser = Annotated[Pengguna, Depends(get_current_user)]
+OptionalCurrentUser = Annotated[Optional[Pengguna], Depends(get_optional_current_user)]

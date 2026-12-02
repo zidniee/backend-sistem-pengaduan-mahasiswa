@@ -30,6 +30,15 @@ register_all_models()
 logger = get_logger(__name__)
 
 _SAFE_REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_PRIVACY_MASKED_IP_PREFIXES: tuple[str, ...] = ("/api/v1/public/aspirations",)
+
+
+def _resolve_logged_client_ip(request: Request) -> str | None:
+    """Avoid logging raw reporter IP addresses on public aspiration submission/tracking paths."""
+    path = request.url.path or ""
+    if any(path == prefix or path.startswith(f"{prefix}/") for prefix in _PRIVACY_MASKED_IP_PREFIXES):
+        return None
+    return extract_client_ip(request)
 
 
 def _resolve_request_id(raw_header: str | None) -> str:
@@ -62,7 +71,7 @@ class RequestContextLoggingMiddleware(BaseHTTPMiddleware):
                     "path": request.url.path,
                     "status_code": 500,
                     "latency_ms": latency_ms,
-                    "client_ip": extract_client_ip(request),
+                    "client_ip": _resolve_logged_client_ip(request),
                 },
             )
             raise
@@ -76,7 +85,7 @@ class RequestContextLoggingMiddleware(BaseHTTPMiddleware):
                     "path": request.url.path,
                     "status_code": response.status_code,
                     "latency_ms": latency_ms,
-                    "client_ip": extract_client_ip(request),
+                    "client_ip": _resolve_logged_client_ip(request),
                 },
             )
             return response
