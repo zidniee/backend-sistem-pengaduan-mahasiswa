@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 
 class Fakultas(Base, TimestampMixin, SoftDeleteMixin):
-    """Master table for student origin faculties (managed exclusively by super_admin)."""
+    """Master table for student origin faculties (managed by Ketua Komisi I via master.fakultas.manage)."""
 
     __tablename__ = "fakultas"
     __table_args__ = (
@@ -52,7 +52,7 @@ class Fakultas(Base, TimestampMixin, SoftDeleteMixin):
 
 
 class ProgramStudi(Base, TimestampMixin, SoftDeleteMixin):
-    """Master table for study programs linked to a parent faculty (managed by super_admin)."""
+    """Master table for study programs linked to a parent faculty (managed via master.prodi.manage)."""
 
     __tablename__ = "program_studi"
     __table_args__ = (
@@ -98,7 +98,7 @@ class ProgramStudi(Base, TimestampMixin, SoftDeleteMixin):
 
 
 class LokasiKejadian(Base, TimestampMixin, SoftDeleteMixin):
-    """Master table for registered incident locations (building & floor, managed by super_admin)."""
+    """Master table for registered incident locations (building & floor, managed via master.lokasi.manage)."""
 
     __tablename__ = "lokasi_kejadian"
     __table_args__ = (

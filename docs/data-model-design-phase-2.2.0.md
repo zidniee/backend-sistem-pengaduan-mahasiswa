@@ -116,20 +116,20 @@ Seluruh 20 tabel menggunakan engine `InnoDB`, charset `utf8mb4`, collation `utf8
 
 ## 3. Rancangan Master Data `[Target — Tahap 3/4]`
 
-Sesuai `D-08` pada [business-rules.md](./business-rules.md#5-tata-kelola-master-data--peran-super_admin):
-- Seluruh master data dikelola eksklusif oleh peran **`super_admin`** (bukan `koordinator`, `anggota`, atau `mahasiswa`).
+Sesuai pembaruan keputusan tata kelola master data pada [business-rules.md](./business-rules.md#5-tata-kelola-master-data-formulir--kedudukan-super_admin):
+- Pengelolaan 4 master data formulir (`fakultas`, `program_studi`, `lokasi_kejadian`, `kategori`) menjadi tanggung jawab **Ketua Komisi I (`koordinator`)** berbasis permission RBAC granular (`master.fakultas.manage`, `master.prodi.manage`, `master.lokasi.manage`, `master.kategori.manage`), bukan pemeriksaan nama role semata. Anggota Komisi I (`anggota`), Mahasiswa (`mahasiswa`), dan `super_admin` tidak otomatis memiliki izin kelola master data formulir.
 - Master **`kampus` tidak dibuat** karena telah diwakilkan oleh `lokasi_kejadian`.
 - Data awal operasional untuk `fakultas`, `program_studi`, dan `lokasi_kejadian` **dibiarkan kosong** pada saat migrasi (tidak ada seeding data operasional UMS yang dikarang); data uji realistis hanya disisipkan sebagai fixture pada database testing terisolasi (`db_pengaduan_aspirasi_pytest`).
 - Penonaktifan item master yang tidak lagi ditawarkan di formulir baru **wajib mengutamakan `is_active = false`**; `SoftDeleteMixin` (`deleted_at`) disediakan untuk pengarsipan administratif tanpa merusak integritas FK historis (`ON DELETE RESTRICT`).
 
 > [!NOTE]
 > **Perangkap Teknis MySQL 8 (`UNIQUE` + `SoftDelete` & `UNIQUE` + `NULL`):**
-> 1. Pada MySQL 8, `UNIQUE(nama)` juga berlaku untuk baris dengan `deleted_at IS NOT NULL`. Bila `super_admin` ingin menonaktifkan data tanpa memblokir nama untuk diaktifkan kembali, gunakan `is_active = false` atau sediakan aksi *restore/reactivate* pada endpoint admin (bukan `INSERT` duplikat).
+> 1. Pada MySQL 8, `UNIQUE(nama)` juga berlaku untuk baris dengan `deleted_at IS NOT NULL`. Bila Ketua Komisi I (`koordinator`) ingin menonaktifkan data tanpa memblokir nama untuk diaktifkan kembali, gunakan `is_active = false` atau sediakan aksi *restore/reactivate* pada endpoint admin (bukan `INSERT` duplikat).
 > 2. Pada MySQL 8, kolom `NULL` dalam `UNIQUE(a, b)` dianggap saling berbeda (`NULL != NULL`), sehingga `(Gedung J, NULL)` dapat masuk berkali-kali. Karena itu pada `lokasi_kejadian`, kolom `lantai` dirancang sebagai `VARCHAR(50) NOT NULL DEFAULT ''` (string kosong merepresentasikan seluruh gedung / tanpa lantai spesifik) agar `uq_lokasi_gedung_lantai (nama_gedung, lantai)` benar-benar mencegah duplikasi di level database.
 
-### 3.1 Tabel `fakultas` `[Target — Tahap 3/4]` (`DECIDED` Mekanisme · `PROPOSED` Skema)
+### 3.1 Tabel `fakultas` `[Implemented — Gelombang 4.1]` (`DECIDED`)
 - **Tujuan:** Menyimpan daftar resmi fakultas asal pelapor mahasiswa (bukan lokasi kejadian). Opsional diisi saat pengiriman aspirasi dan dapat tersimpan pada `profil_mahasiswa`.
-- **Pengelola RBAC:** `super_admin` (`master.fakultas.manage` `PROPOSED`).
+- **Pengelola RBAC:** Ketua Komisi I (`koordinator` via `master.fakultas.manage`).
 
 | Kolom | Tipe MySQL | Nullable | Default | Keterangan & Constraint |
 | :--- | :--- | :---: | :--- | :--- |
@@ -144,9 +144,9 @@ Sesuai `D-08` pada [business-rules.md](./business-rules.md#5-tata-kelola-master-
 - **Relasi:** Induk `1:N` ke `program_studi.fakultas_id`, `aspirasi.fakultas_id`, dan `profil_mahasiswa.fakultas_id`.
 - **Index:** `idx_fakultas_active (is_active, deleted_at)`.
 
-### 3.2 Tabel `program_studi` `[Target — Tahap 3/4]` (`DECIDED` Mekanisme · `PROPOSED` Skema)
+### 3.2 Tabel `program_studi` `[Implemented — Gelombang 4.1]` (`DECIDED`)
 - **Tujuan:** Menyimpan daftar dinamis program studi asal pelapor yang selalu terikat ke tepat satu `fakultas` (mendukung *cascading dropdown* `?fakultas_id=`).
-- **Pengelola RBAC:** `super_admin` (`master.prodi.manage` `PROPOSED`).
+- **Pengelola RBAC:** Ketua Komisi I (`koordinator` via `master.prodi.manage`).
 
 | Kolom | Tipe MySQL | Nullable | Default | Keterangan & Constraint |
 | :--- | :--- | :---: | :--- | :--- |
@@ -164,14 +164,14 @@ Sesuai `D-08` pada [business-rules.md](./business-rules.md#5-tata-kelola-master-
 - **Relasi:** Anak `N:1` dari `fakultas`; induk `1:N` ke `aspirasi.program_studi_id` dan `profil_mahasiswa.program_studi_id`.
 - **Index:** `idx_prodi_fakultas_active (fakultas_id, is_active, deleted_at)`.
 
-### 3.3 Tabel `lokasi_kejadian` `[Target — Tahap 3/4]` (`DECIDED` Mekanisme 3 Pilihan · `PROPOSED` Skema)
+### 3.3 Tabel `lokasi_kejadian` `[Implemented — Gelombang 4.1]` (`DECIDED`)
 - **Tujuan:** Menyimpan daftar lokasi terdaftar berupa nama gedung dan lantai sebagai opsi ke-1 dari 3 pilihan lokasi kejadian (menggantikan master `kampus` yang dihapus).
-- **Pengelola RBAC:** `super_admin` (`master.lokasi.manage` `PROPOSED`).
+- **Pengelola RBAC:** Ketua Komisi I (`koordinator` via `master.lokasi.manage`).
 
 | Kolom | Tipe MySQL | Nullable | Default | Keterangan & Constraint |
 | :--- | :--- | :---: | :--- | :--- |
 | `id` | `INT UNSIGNED` | `NO` | `AUTO_INCREMENT` | `PRIMARY KEY` |
-| `nama_gedung` | `VARCHAR(120)` | `NO` | — | Nama gedung/fasilitas resmi yang diinput `super_admin` |
+| `nama_gedung` | `VARCHAR(120)` | `NO` | — | Nama gedung/fasilitas resmi yang diinput Ketua Komisi I |
 | `lantai` | `VARCHAR(50)` | `NO` | `''` | Lantai (mis. `Lantai 1`, `Lantai 2`, atau `''` bila berlaku untuk seluruh gedung/area) |
 | `keterangan` | `VARCHAR(255)` | `YES` | `NULL` | Deskripsi/patokan singkat opsional (mis. area/zona) |
 | `is_active` | `BOOLEAN` | `NO` | `1` | Pengendali tampil pada dropdown publik |
@@ -186,12 +186,12 @@ Sesuai `D-08` pada [business-rules.md](./business-rules.md#5-tata-kelola-master-
 ### 3.4 Tabel `kategori` `[Implemented — Dipertahankan Tanpa Recreate]` (`DECIDED` Struktur · `OPEN` Daftar Final `O-01`)
 - **Tujuan:** Master kategori aspirasi & target SLA default. Digunakan oleh `GET /api/v1/meta/categories` (`[Implemented]`), `aspirasi.kategori_id`, `prediksi_ml.prediksi_kategori_id`, `riwayat_validasi_klasifikasi`, dan `rekomendasi_isu`.
 - **Perubahan Skema:** **Tidak membuat ulang tabel** dan tidak merusak struktur kolom aktual. Hanya diusulkan penambahan opsional indeks `idx_kategori_active (is_active, deleted_at)` bila diperlukan di masa depan.
-- **Pengelola RBAC:** `super_admin` (`master.kategori.manage` `PROPOSED`). Daftar isi final tetap **`OPEN`** (`O-01`) sampai model ML ditentukan & dilatih.
+- **Pengelola RBAC:** Ketua Komisi I (`koordinator` via `master.kategori.manage`). Daftar isi final tetap **`OPEN`** (`O-01`) sampai model ML ditentukan & dilatih.
 
 ### 3.5 Tabel `unit_tujuan` `[Target — PROPOSED / Gated]` (`PROPOSED` Skema · `OPEN` Daftar Isi `O-02`)
 - **Status:** Tetap **`PROPOSED`** (belum menjadi `DECIDED`) dan **ditahan pada Migrasi Tergerbang `M-05`** sampai struktur unit tujuan dan kebijakan routing ML/Komisi I disepakati pemilik proyek.
 - **Tujuan:** Menormalisasi unit/biro tujuan UMS yang saat ini tersimpan sebagai string bebas `VARCHAR(150)` di `aspirasi.unit_tujuan`, `prediksi_ml.prediksi_unit_tujuan`, `riwayat_validasi_klasifikasi`, `audiensi`, dan `rekomendasi_isu`.
-- **Pengelola RBAC:** `super_admin` (`master.unit_tujuan.manage` `PROPOSED`, baru didaftarkan bersama `M-05`).
+- **Pengelola RBAC:** *Belum ditetapkan (`OPEN` — diselaraskan bersama `M-05` bila `O-02` diputuskan).*
 
 | Kolom *(PROPOSED)* | Tipe MySQL | Nullable | Default | Keterangan & Constraint |
 | :--- | :--- | :---: | :--- | :--- |
@@ -302,29 +302,29 @@ Audit terhadap `pengguna` dan `profil_pengurus` ([users/models.py](../app/module
 
 ---
 
-## 6. Rancangan Role & Permission `super_admin` `[Target — Tahap 3/4]`
+## 6. Rancangan Role & Permission Master Data Formulir dan `super_admin` `[Implemented — Gelombang 4.1 & 4.3]`
 
-### 6.1 Audit RBAC Aktual vs Kebutuhan Pemisahan Tugas (`D-08`, `D-11`)
-- **Aktual `[Implemented]`:** `3` role (`koordinator`, `anggota`, `mahasiswa`), `12` permission, `15` mapping pada `role_permissions`; `user.manage` memiliki **`0` default grant** (`OPEN-01`).
-- **Target (`DECIDED` bisnis · `PROPOSED` matriks permission):** Menambahkan peran ke-4 **`super_admin`** (*Admin Super*) sebagai pengelola eksklusif **User Management** (`user.manage`) dan **Master Data**, **terpisah sepenuhnya** dari kewenangan operasional advokasi Komisi I (`koordinator` dan `anggota`).
+### 6.1 Pembaruan Pemisahan Tugas RBAC (`DECIDED` Master Data → Ketua Komisi I · `OPEN` Rincian Tambahan `super_admin`)
+- **Keputusan Pengelola Master Data Formulir (`DECIDED`):** Pengelolaan 4 master data formulir (`fakultas`, `program_studi`, `lokasi_kejadian`, `kategori`) menjadi tanggung jawab **Ketua Komisi I (`koordinator`)** dan ditegakkan melalui 4 permission granular (`master.fakultas.manage`, `master.prodi.manage`, `master.lokasi.manage`, `master.kategori.manage`).
+- **Kedudukan `super_admin` (`DECIDED` pemisahan · `OPEN` rincian tugas tambahan):** Peran ke-4 **`super_admin`** (*Admin Super*) tetap dipertahankan sebagai peran terpisah (memegang default `user.manage`), **tidak** menjadi pengelola otomatis master data formulir, dan **tidak** diberi permission operasional Komisi I. Rincian tugas tambahan `super_admin` tetap `OPEN`.
 
-### 6.2 Perbandingan Granularitas Permission Master Data (`PROPOSED`)
+### 6.2 Perbandingan Granularitas Permission Master Data
 
 | Opsi Granularitas | Daftar Permission Baru | Kelebihan | Kekurangan | Status |
 | :--- | :--- | :--- | :--- | :---: |
-| **Opsi A: Granular per Domain Master** *(Preferensi Awal Pengguna)* | `master.fakultas.manage`, `master.prodi.manage`, `master.lokasi.manage`, `master.kategori.manage` *(+ `master.unit_tujuan.manage` pada `M-05` jika disetujui)* | Konsisten dengan pola `PermissionCode` eksisting (`aspiration.view`, `aspiration.verify`, dst.); siap untuk delegasi fine-grained dan audit per domain di masa depan; mematuhi *least privilege*. | Menambah 4 (atau 5) baris di `permissions` & `role_permissions`. | **REKOMENDASI UTAMA (`PROPOSED`)** |
+| **Opsi A: Granular per Domain Master** | `master.fakultas.manage`, `master.prodi.manage`, `master.lokasi.manage`, `master.kategori.manage` *(+ `master.unit_tujuan.manage` pada `M-05` jika disetujui)* | Konsisten dengan pola `PermissionCode` eksisting (`aspiration.view`, `aspiration.verify`, dst.); ditegakkan berbasis permission (bukan nama role); siap untuk delegasi fine-grained dan audit per domain; mematuhi *least privilege*. | Menambah 4 baris di `permissions` & `role_permissions`. | **DITERAPKAN (`DECIDED` pada Gelombang 4.3)** |
 | **Opsi B: Tunggal Ringkas** | `master_data.manage` | Sederhana (1 baris permission saja) untuk seluruh endpoint `/api/v1/admin/meta/*`. | Tidak dapat memisahkan hak kelola antar-master data di masa depan tanpa migrasi ulang permission. | Alternatif |
 
-### 6.3 Usulan Matriks Role-Permission Lengkap (`PROPOSED`)
+### 6.3 Matriks Role-Permission Lengkap (Pasca Pengalihan Gelombang 4.3)
 
-| Permission Code | Modul | `super_admin` *(Target)* | `koordinator` *(Tetap)* | `anggota` *(Tetap)* | `mahasiswa` *(Tetap)* |
+| Permission Code | Modul | `super_admin` | `koordinator` (Ketua Komisi I) | `anggota` | `mahasiswa` |
 | :--- | :--- | :---: | :---: | :---: | :---: |
 | `user.manage` | `users` | **Ya** | Tidak | Tidak | Tidak |
-| `master.fakultas.manage` *(Target)* | `master` | **Ya** | Tidak | Tidak | Tidak |
-| `master.prodi.manage` *(Target)* | `master` | **Ya** | Tidak | Tidak | Tidak |
-| `master.lokasi.manage` *(Target)* | `master` | **Ya** | Tidak | Tidak | Tidak |
-| `master.kategori.manage` *(Target)* | `master` | **Ya** | Tidak | Tidak | Tidak |
-| `master.unit_tujuan.manage` *(Gated `M-05`)* | `master` | **Ya** *(bila M-05 aktif)* | Tidak | Tidak | Tidak |
+| `master.fakultas.manage` | `master` | Tidak | **Ya** | Tidak | Tidak |
+| `master.prodi.manage` | `master` | Tidak | **Ya** | Tidak | Tidak |
+| `master.lokasi.manage` | `master` | Tidak | **Ya** | Tidak | Tidak |
+| `master.kategori.manage` | `master` | Tidak | **Ya** | Tidak | Tidak |
+| `master.unit_tujuan.manage` *(Gated `M-05` / `OPEN`)* | `master` | *OPEN* | *OPEN* | Tidak | Tidak |
 | `aspiration.create` | `aspirations` | Tidak | Ya | Ya | Ya |
 | `aspiration.view`, `aspiration.verify` | `aspirations` | Tidak | Ya | Tidak | Tidak |
 | `aspiration.assign`, `aspiration.resolve` | `workflow` | Tidak | Ya | Tidak | Tidak |
@@ -648,5 +648,5 @@ erDiagram
 5. **`app/models/base.py` & `app/models/__init__.py`:** Memperluas `sensitive_suffixes` pada `Base.__repr__()` dan menambahkan lazy export PEP 562 untuk model baru.
 
 ### 10.2 Daftar Asumsi & Status Keputusan
-- **Keputusan `DECIDED` yang Ditegakkan Mutlak:** `D-01` s.d. `D-11` ([business-rules.md](./business-rules.md)) — termasuk 3 model pengiriman, Email & WA opsional pada anonim, mahasiswa tidak memilih kategori, `is_publik` default `false`, `super_admin` pengelola eksklusif master data, tanpa master `kampus`, tanpa seeding operasional UMS, kode akses aktif `selesai_pada + 30 hari`, dan `ip_pengirim_hash` retensi 30 hari.
+- **Keputusan `DECIDED` yang Ditegakkan Mutlak:** `D-01` s.d. `D-11` ([business-rules.md](./business-rules.md)) beserta pembaruan Gelombang 4.3 — termasuk 3 model pengiriman, Email & WA opsional pada anonim, mahasiswa tidak memilih kategori, `is_publik` default `false`, **Ketua Komisi I (`koordinator`) sebagai pengelola 4 master data formulir via permission granular `master.*.manage`** (dengan `super_admin` terpisah dan tidak otomatis mengelola master data formulir), tanpa master `kampus`, tanpa seeding operasional UMS, kode akses aktif `selesai_pada + 30 hari`, dan `ip_pengirim_hash` retensi 30 hari.
 - **Keputusan `PROPOSED` & `OPEN` yang Sengaja Tidak Dinaikkan:** `P-01` s.d. `P-05`, `O-01` s.d. `O-03`, granularitas permission `master.*.manage`, algoritma hash `HMAC-SHA256` dengan `ACCESS_CODE_HASH_SECRET`, penempatan kolom kode akses pada `aspirasi`, tabel `profil_mahasiswa`, evaluasi `is_rahasia`, dan migrasi tergerbang `M-05` (`unit_tujuan`). Seluruhnya dibahas dengan alternatif dan risikonya pada [phase-2-2-0-stage3-impact-analysis.md](./phase-2-2-0-stage3-impact-analysis.md).

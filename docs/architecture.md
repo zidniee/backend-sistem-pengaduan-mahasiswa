@@ -581,7 +581,7 @@ Dijalankan manual via `python -m app.models.seed` pada lingkungan `{"development
 > [!IMPORTANT]
 > Seluruh tabel dan kolom berikut merupakan **rancangan target hasil finalisasi Phase 2.2.0** ([business-rules.md](./business-rules.md)) dan **belum ada pada database/migrasi Alembic saat ini** (`20` tabel aktual pada revisi `47c83f604605`). Perubahan skema baru akan disiapkan dan diverifikasi pada **Tahap 3** sebelum migrasi dijalankan.
 
-1. **Tabel Master Baru (Dikelola Eksklusif `super_admin` — Data Awal Operasional Dibiarkan Kosong):**
+1. **Tabel Master Baru (Dikelola Ketua Komisi I `koordinator` via `master.*.manage` — Data Awal Operasional Dibiarkan Kosong):**
    - **`fakultas`** (`DECIDED` mekanisme · `PROPOSED` skema): `id`, `nama` (`UNIQUE`), `kode?`, `is_active`, timestamps/soft-delete.
    - **`program_studi`** (`DECIDED` mekanisme · `PROPOSED` skema): `id`, `fakultas_id` (`FK -> fakultas.id NOT NULL`), `nama`, `jenjang?`, `is_active`, timestamps/soft-delete.
    - **`lokasi_kejadian`** (`DECIDED` mekanisme 3 pilihan · `PROPOSED` skema): `id`, `nama_gedung`, `lantai`, `is_active`, timestamps/soft-delete *(menggantikan kebutuhan master `kampus` yang dihapus)*.
@@ -596,7 +596,7 @@ Dijalankan manual via `python -m app.models.seed` pada lingkungan `{"development
    - `ip_pengirim_hash` (`CHAR(64) NULL`, indexed `(ip_pengirim_hash, created_at)`): `HMAC-SHA256`, retensi **30 hari** lalu di-null-kan berkala oleh *cleanup job*.
 3. **Profil Identitas Mahasiswa & Peran `super_admin` (`PROPOSED` Skema Tahap 3):**
    - Penyimpanan atribut identitas mahasiswa (`fakultas_id`, `program_studi_id`, `nomor_whatsapp`) pada akun/profil mahasiswa untuk mendukung **auto-fill** pada Model 3 (*Non-Anonim Dengan Login*).
-   - Penambahan role ke-4 **`super_admin`** pada `PeranPengguna`, `roles`, dan `role_permissions` (memegang hak `user.manage` dan izin pengelolaan master data).
+   - Penambahan role ke-4 **`super_admin`** pada `PeranPengguna`, `roles`, dan `role_permissions` (memegang hak `user.manage` dengan pemisahan tugas dari operasional Komisi I; tidak otomatis menjadi pengelola master data formulir aspirasi dan rincian tugas tambahannya tetap `OPEN`), sementara 4 permission granular master data formulir (`master.{fakultas,prodi,lokasi,kategori}.manage`) diberikan kepada **Ketua Komisi I (`koordinator`)**.
 
 ---
 
@@ -719,7 +719,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     subgraph TargetModules["Target Modul Bisnis Backend [Target - Belum Diimplementasikan]"]
-        Master["Master Data & super_admin [Target] (CRUD Fakultas, Prodi, Lokasi Kejadian, Kategori, Unit Tujuan)"]
+        Master["Master Data Formulir [Implemented 4.3] (CRUD Fakultas, Prodi, Lokasi Kejadian, Kategori oleh Ketua Komisi I via master.*.manage)"]
         Asp["aspirations [Target] (3 Model Submit, Turnstile CAPTCHA, Private Upload, 2-Factor Track, is_publik Workflow Tracking, Survey)"]
         ML["ml/ [Target] (Lifespan Loader: TF-IDF + 3 LinearSVC .joblib, Graceful Degradation + Retry)"]
         Classif["classification [Target] (HITL Approval & Correction Audit)"]
@@ -741,7 +741,7 @@ flowchart TD
 ```
 
 Rancangan target untuk modul yang belum aktif (selaras [business-rules.md](./business-rules.md)):
-1. **Master Data & `super_admin` (`[Planned]`):** Manajemen CRUD eksklusif `super_admin` atas `fakultas`, `program_studi`, `lokasi_kejadian`, `kategori`, dan `unit_tujuan` (`PROPOSED`), ditambah pemegang kewenangan `user.manage`. Data awal operasional dibiarkan kosong untuk diisi `super_admin`.
+1. **Master Data Formulir (`[Implemented — Gelombang 4.3]`):** Manajemen CRUD atas `fakultas`, `program_studi`, `lokasi_kejadian`, dan `kategori` oleh **Ketua Komisi I (`koordinator`)** berbasis permission granular (`master.fakultas.manage`, `master.prodi.manage`, `master.lokasi.manage`, `master.kategori.manage`), dengan *public read-only* pada `/api/v1/meta/*` dan proteksi *soft-delete/nonaktif* bagi data yang direferensikan. Data awal operasional dibiarkan kosong untuk diisi Ketua Komisi I. Peran `super_admin` tetap terpisah (memegang `user.manage`, tidak otomatis mengelola master data formulir maupun operasional Komisi I; rincian tugas tambahannya tetap `OPEN`), dan `unit_tujuan` tetap ditunda (`OPEN` `O-02`).
 2. **`aspirations` — Intake, Lampiran, Pelacakan 2 Faktor & Publikasi (`[Planned]`):** Menerima 3 model pengajuan (Anonim: Email & WA opsional; Non-Anonim Tanpa Login: wajib Nama, NIM, Email `nim@student.ums.ac.id` cocok NIM, WA; Non-Anonim Dengan Login: auto-fill profil akun) **tanpa input kategori mahasiswa**, verifikasi **Cloudflare Turnstile** (`CaptchaVerifier`), validasi 3 pilihan lokasi & `tanggal_kejadian` opsional, upload biner ≤ 5 MB (*magic bytes* + UUID privat di `UPLOAD_DIR`), penyimpanan `ip_pengirim_hash` (`HMAC-SHA256`, retensi 30 hari), pelacakan 2 faktor (`POST /api/v1/public/aspirations/track` `PROPOSED` memakai Nomor Tiket + Kode Akses hash aktif hingga `Selesai + 30 hari`), riwayat permanen akun login (`GET /api/v1/my/aspirations`), publikasi *workflow tracking* khusus `is_publik = true` (nol kode akses/PII), dan survei pasca-`Selesai`.
 3. **`classification` + `ml/` (`[Planned]`):** Integrasi pipeline diprioritaskan lebih dulu sebelum pembekuan kategori/training final; memuat artefak `.joblib` dari `ml/` sekali di `lifespan` tanpa memblokir startup, memprediksi 3 label diskret **tanpa confidence score**, mencatat `status_inferensi='gagal'` bila gagal tanpa fallback karangan + mekanisme *retry* reklasifikasi, serta audit HITL di `riwayat_validasi_klasifikasi`.
 4. **`workflow` (`[Planned]`):** Menegakkan mesin transisi status kasus 2-enum DB, mengisi otomatis `direspons_pertama_pada`, `tenggat_sla`, `selesai_pada` (dan `kode_akses_expires_at = selesai_pada + 30 hari`), mencatat penugasan PIC di `riwayat_penugasan`, dan memanggil `RbacService.ensure_case_access()` (termasuk batas akses kontak sukarela anonim bagi `koordinator` & `anggota` PIC terkait).

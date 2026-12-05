@@ -33,7 +33,7 @@ class PeranPengguna(str, enum.Enum):
 
 
 ROLE_LABELS: dict[PeranPengguna, str] = {
-    PeranPengguna.SUPER_ADMIN: "Admin Super — Pengelola Master Data & Akun",
+    PeranPengguna.SUPER_ADMIN: "Admin Super",
     PeranPengguna.KOORDINATOR: "Ketua Komisi I — Advokasi & Pengawasan",
     PeranPengguna.ANGGOTA: "Anggota Komisi I — Advokasi & Pengawasan",
     PeranPengguna.MAHASISWA: "Mahasiswa UMS",

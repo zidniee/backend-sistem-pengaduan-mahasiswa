@@ -17,7 +17,7 @@ class PermissionCode(str, enum.Enum):
     ADVOCACY_MANAGE = "advocacy.manage"
     REPORT_EXPORT = "report.export"
     USER_MANAGE = "user.manage"
-    # Master data management permissions (Phase 2.2.0 — exclusive to super_admin)
+    # Master data management permissions (Phase 2.2.0 — form master data managed by Ketua Komisi I)
     MASTER_FAKULTAS_MANAGE = "master.fakultas.manage"
     MASTER_PRODI_MANAGE = "master.prodi.manage"
     MASTER_LOKASI_MANAGE = "master.lokasi.manage"

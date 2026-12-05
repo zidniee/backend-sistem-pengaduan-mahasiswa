@@ -1186,6 +1186,24 @@ def test_auth06_security_route_inventory_log_redaction_and_rate_limit_spoof(
         "/health",
         "/api/v1/health",
         "/api/v1/meta/categories",
+        "/api/v1/meta/faculties",
+        "/api/v1/meta/study-programs",
+        "/api/v1/meta/locations",
+        "/api/v1/admin/meta/faculties",
+        "/api/v1/admin/meta/faculties/{faculty_id}",
+        "/api/v1/admin/meta/study-programs",
+        "/api/v1/admin/meta/study-programs/{study_program_id}",
+        "/api/v1/admin/meta/locations",
+        "/api/v1/admin/meta/locations/{location_id}",
+        "/api/v1/admin/meta/categories",
+        "/api/v1/admin/meta/categories/{category_id}",
+        "/api/v1/dashboard/aspirations",
+        "/api/v1/dashboard/aspirations/{aspiration_id}",
+        "/api/v1/dashboard/aspirations/{aspiration_id}/promote",
+        "/api/v1/dashboard/cases",
+        "/api/v1/dashboard/cases/{case_id}",
+        "/api/v1/dashboard/cases/{case_id}/assign",
+        "/api/v1/dashboard/cases/{case_id}/history",
         "/api/v1/public/aspirations",
         "/api/v1/public/aspirations/track",
         "/api/v1/my/aspirations",
@@ -1202,15 +1220,19 @@ def test_auth06_security_route_inventory_log_redaction_and_rate_limit_spoof(
     assert {full_path for _, full_path, _ in collected_routes} == expected_paths
     assert set(app.openapi()["paths"].keys()) == expected_paths
 
-    # Confirm all /api/v1/users* routes depend on RBAC + mutations depend on require_csrf,
-    # /api/v1/meta/categories is GET-only public metadata,
+    # Confirm all /api/v1/users*, /api/v1/admin/meta*, and /api/v1/dashboard* routes depend on RBAC
+    # + CSRF on mutations, /api/v1/meta/* routes are GET-only public metadata,
     # /api/v1/public/aspirations POST enforces rate_limit + require_csrf,
     # /api/v1/public/aspirations/track POST enforces rate_limit,
     # and /api/v1/auth/me & /api/v1/my/aspirations* enforce CurrentUser dependency.
     for (methods, path), route in route_map.items():
         dep_calls = [str(d.call) for d in route.dependant.dependencies]
-        if path == "/api/v1/meta/categories":
+        if path.startswith("/api/v1/meta/"):
             assert methods == ("GET",), f"Unexpected HTTP methods on {path}: {methods}"
+        elif path.startswith("/api/v1/admin/meta/") or path.startswith("/api/v1/dashboard/"):
+            assert any("_dependency" in s for s in dep_calls), f"Missing RBAC dependency on {path}"
+            if any(m in methods for m in ("POST", "PUT", "PATCH", "DELETE")):
+                assert any("require_csrf" in s for s in dep_calls), f"Missing CSRF dependency on {path}"
         elif path == "/api/v1/public/aspirations" and "POST" in methods:
             assert any("rate_limit" in s for s in dep_calls), f"Missing rate_limit on POST {path}"
             assert any("require_csrf" in s for s in dep_calls), f"Missing require_csrf on POST {path}"

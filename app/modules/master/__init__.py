@@ -4,12 +4,15 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from fastapi import APIRouter
+
     from app.modules.master.models import Fakultas, LokasiKejadian, ProgramStudi
 
 _EXPORTS: dict[str, tuple[str, str]] = {
     "Fakultas": ("app.modules.master.models", "Fakultas"),
     "ProgramStudi": ("app.modules.master.models", "ProgramStudi"),
     "LokasiKejadian": ("app.modules.master.models", "LokasiKejadian"),
+    "master_router": ("app.modules.master.router", "router"),
 }
 
 __all__ = list(_EXPORTS.keys())

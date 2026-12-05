@@ -170,11 +170,15 @@ class Settings(BaseSettings):
         return False, samesite
 
     # Machine Learning / NLP Pipeline Models (Linear SVM + TF-IDF)
-    # Rekomendasi klasifikasi: Kategori, Prioritas, dan Unit Tujuan
-    TFIDF_PATH: str = "models/tfidf_vectorizer.joblib"
-    MODEL_CATEGORY_PATH: str = "models/svm_kategori.joblib"
-    MODEL_PRIORITY_PATH: str = "models/svm_prioritas.joblib"
-    MODEL_TARGET_UNIT_PATH: str = "models/svm_unit_tujuan.joblib"
+    # Rekomendasi klasifikasi: Kategori, Prioritas/Urgensi, dan Unit Tujuan (gated O-02)
+    ML_ARTIFACTS_DIR: Path = ROOT_DIR / "ml"
+    ML_MANIFEST_PATH: str = "ml/manifest.json"
+    TFIDF_PATH: str = "ml/tfidf_vectorizer.joblib"
+    MODEL_CATEGORY_PATH: str = "ml/svm_kategori.joblib"
+    MODEL_PRIORITY_PATH: str = "ml/svm_prioritas.joblib"
+    MODEL_TARGET_UNIT_PATH: str = "ml/svm_unit_tujuan.joblib"
+    ML_ENABLE_TARGET_UNIT: bool = False
+    ML_VERIFY_CHECKSUMS: bool = True
 
     # File Storage & Attachments (Lampiran Pengaduan & Bukti Tindak Lanjut)
     UPLOAD_DIR: Path = ROOT_DIR / "uploads"

@@ -25,7 +25,7 @@ Rencana migrasi **tidak mengasumsikan database kosong**. Kondisi aktual berdasar
 ### 1.2 Prinsip Utama Migrasi Bertahap
 1. **Expand-and-Contract (Non-Destruktif):** Tidak ada perintah `DROP TABLE` maupun `DROP COLUMN` terhadap kolom lama (`aspirasi.kampus`, `fakultas`, `prodi`, `unit_tujuan`, `is_rahasia`) pada gelombang migrasi Phase 2.2.0 agar `0` regresi terhadap 13 operasi OpenAPI aktif dan test baseline.
 2. **Pecah Menjadi Migrasi Kecil & Atomik:** Menghindari 1 migrasi monolitik yang mencampur pembuatan tabel master, alter ENUM `pengguna`, data-migration RBAC, dan alter 10+ kolom `aspirasi` sekaligus (mengingat di MySQL 8 setiap pernyataan DDL memicu **implicit commit**, sehingga kegagalan di tengah skrip besar meninggalkan skema setengah jalan!).
-3. **Nol Seeding Data Operasional UMS (`DECIDED`):** Tabel `fakultas`, `program_studi`, dan `lokasi_kejadian` dibuat dalam kondisi **kosong** untuk diisi langsung oleh `super_admin`. Migrasi data hanya dijalankan untuk metadata sistem RBAC (`roles`, `permissions`, `role_permissions`) secara idempoten.
+3. **Nol Seeding Data Operasional UMS (`DECIDED`):** Tabel `fakultas`, `program_studi`, dan `lokasi_kejadian` dibuat dalam kondisi **kosong** untuk diisi langsung oleh **Ketua Komisi I (`koordinator`)** melalui fitur master data. Migrasi data hanya dijalankan untuk metadata sistem RBAC (`roles`, `permissions`, `role_permissions`) secara idempoten.
 4. **Uji Wajib pada Database Testing Terisolasi Lebih Dulu:** Setiap skrip migrasi pada Tahap 4 wajib diuji `upgrade head` → `alembic check` → `downgrade` → `upgrade head` pada `db_pengaduan_aspirasi_pytest` (dijaga `test/db_guard.py`) sebelum pernah menyentuh `db_pengaduan_aspirasi`.
 
 ---
@@ -45,8 +45,9 @@ flowchart LR
     H["Head Aktual: 47c83f604605 (20 Tabel)"] --> M1["M-01: add_master_data_tables (fakultas, program_studi, lokasi_kejadian)"]
     M1 --> M2["M-02: add_super_admin_role_and_master_permissions (pengguna ENUM + RBAC)"]
     M2 --> M3["M-03: add_profil_mahasiswa_table (1:1 pengguna + FK master)"]
-    M3 --> M4["M-04: evolve_aspirasi_and_ml_for_phase_2_2_0 (aspirasi + opsional prediksi_ml)"]
-    M4 -. "Gated / PROPOSED (Menunggu P-03 & O-02)" .-> M5["M-05: add_unit_tujuan_master_and_fks (unit_tujuan + FK opsional)"]
+    M3 --> M4["M-04: evolve_aspirasi_and_ml_for_phase_2_2_0 (aspirasi)"]
+    M4 --> M4b["M-04b (1a2b3c4d5e05): transfer_master_permissions_to_koordinator (RBAC data migration)"]
+    M4b -. "Gated / PROPOSED (Menunggu P-03 & O-02)" .-> M5["M-05: add_unit_tujuan_master_and_fks (unit_tujuan + FK opsional)"]
 ```
 
 ---
@@ -54,7 +55,7 @@ flowchart LR
 ## 3. Spesifikasi Rinci Setiap Migrasi `[Target — PROPOSED]`
 
 ### 3.1 Migrasi `M-01` — `add_master_data_tables`
-- **Tujuan:** Menyediakan 3 tabel master data dinamis (`fakultas`, `program_studi`, `lokasi_kejadian`) untuk diisi & dikelola `super_admin` (`D-08`).
+- **Tujuan:** Menyediakan 3 tabel master data dinamis (`fakultas`, `program_studi`, `lokasi_kejadian`) untuk diisi & dikelola oleh Ketua Komisi I (`koordinator`) melalui permission `master.*.manage`.
 - **Down Revision:** `47c83f604605` *(head aktual)*.
 - **Tabel Dibuat:**
   1. `fakultas`: `id INT UNSIGNED PK AI`, `kode VARCHAR(20) NULL (uq_fakultas_kode)`, `nama VARCHAR(150) NOT NULL (uq_fakultas_nama)`, `is_active BOOLEAN DEFAULT 1`, `created_at`, `updated_at`, `deleted_at`; `idx_fakultas_active (is_active, deleted_at)`.
@@ -100,7 +101,7 @@ flowchart LR
   3. Hapus 4 permission `master.{fakultas,prodi,lokasi,kategori}.manage` dari `permissions`.
   4. Hapus baris `kode = 'super_admin'` dari `roles`.
   5. Kembalikan `pengguna.peran` ke `ENUM('mahasiswa', 'anggota', 'koordinator') NOT NULL DEFAULT 'mahasiswa'`.
-- **Validasi Setelah Migrasi:** Cek `SHOW COLUMNS FROM pengguna LIKE 'peran'`, pastikan `roles = 4`, `permissions = 16`, `role_permissions = 20` (`super_admin` punya 5, `koordinator` tetap 11, `anggota` tetap 3, `mahasiswa` tetap 1), dan seluruh endpoint `/api/v1/auth/*` & `/api/v1/users*` tetap berfungsi normal.
+- **Validasi Setelah Migrasi:** Cek `SHOW COLUMNS FROM pengguna LIKE 'peran'`, pastikan `roles = 4`, `permissions = 16`, `role_permissions = 20`, dan seluruh endpoint `/api/v1/auth/*` & `/api/v1/users*` tetap berfungsi normal. *(Catatan Gelombang 4.3: pemindahan 4 grant `master.*.manage` dari `super_admin` ke `koordinator` diterapkan secara inkremental & reversibel oleh migrasi `1a2b3c4d5e05_transfer_master_permissions_to_koordinator.py` sehingga setelah head terbaru: `super_admin` memegang `1` permission `user.manage`, `koordinator` memegang `15` permission = `11` operasional + `4` `master.*.manage`, `anggota` tetap `3`, dan `mahasiswa` tetap `1`.)*
 
 ---
 
@@ -175,11 +176,11 @@ flowchart LR
 
 ### 3.5 Migrasi `M-05` *(Gated / `PROPOSED`)* — `add_unit_tujuan_master_and_fks`
 - **Status:** **DITAHAN (*GATED*)** — **hanya** dibuat dan dijalankan apabila pemilik proyek menyetujui normalisasi `unit_tujuan` (`P-03`) dan menyepakati kebijakan routing unit tujuan (`O-02`).
-- **Tujuan:** Membuat tabel master `unit_tujuan`, mendaftarkan permission `master.unit_tujuan.manage` untuk `super_admin`, serta menambahkan kolom FK nullable bertahap (`Expand-and-Contract`) di tabel operasional dan ML.
-- **Down Revision:** `M-04`.
+- **Tujuan:** Membuat tabel master `unit_tujuan`, mendaftarkan permission `master.unit_tujuan.manage` (pemegang role ditetapkan bersama keputusan `O-02`), serta menambahkan kolom FK nullable bertahap (`Expand-and-Contract`) di tabel operasional dan ML.
+- **Down Revision:** `1a2b3c4d5e05` *(head pasca Gelombang 4.3)*.
 - **Tabel Dibuat & Diubah:**
   1. `CREATE TABLE unit_tujuan` (`id`, `kode UK NULL`, `nama UK NOT NULL`, `deskripsi TEXT NULL`, `is_active BOOL DEFAULT 1`, `TimestampMixin`, `SoftDeleteMixin`, `idx_unit_tujuan_active`).
-  2. Data migration idempoten RBAC: tambah `master.unit_tujuan.manage` ke `permissions` dan map ke `super_admin` di `role_permissions`.
+  2. Data migration idempoten RBAC: tambah `master.unit_tujuan.manage` ke `permissions` dan petakan sesuai keputusan pengelola `O-02` di `role_permissions`.
   3. Tambah kolom FK `NULLABLE` (`ON DELETE RESTRICT, ON UPDATE CASCADE`):
      - `aspirasi.unit_tujuan_id` + `idx_aspirasi_unit_tujuan`
      - `prediksi_ml.prediksi_unit_tujuan_id`
@@ -193,7 +194,7 @@ flowchart LR
 
 | Komponen | Kebijakan Tahap 4 (Saat Implementasi Disetujui) |
 | :--- | :--- |
-| **Data Master Operasional (`fakultas`, `program_studi`, `lokasi_kejadian`)** | **0 baris di migrasi dan `seed.py` operasional** (`DECIDED`). `super_admin` mengisi data resmi melalui API/dashboard master data. |
+| **Data Master Operasional (`fakultas`, `program_studi`, `lokasi_kejadian`)** | **0 baris di migrasi dan `seed.py` operasional** (`DECIDED`). Ketua Komisi I (`koordinator`) mengisi data resmi melalui API/dashboard master data. |
 | **Data Fixture Pengujian (`test/`)** | Fixture pytest terisolasi (`db_pengaduan_aspirasi_pytest`) diperbolehkan menyisipkan data realistis UMS sementara untuk menguji cascading prodi, 3 pilihan lokasi, dan auto-fill profil mahasiswa. |
 | **Data RBAC (`roles`, `permissions`, `role_permissions`)** | Disisipkan idempoten oleh `M-02` (agar environment production yang tidak boleh menjalankan `seed.py` tetap memiliki role `super_admin` & permission lengkap pasca `alembic upgrade head`, identik dengan pola `59f289631b3a`) dan disinkronkan pada [app/modules/rbac/policies.py](../app/modules/rbac/policies.py) & [app/models/seed.py](../app/models/seed.py). |
 | **Bootstrap Akun `super_admin`** | Di lingkungan dev/test: opsional via `SEED_SUPER_ADMIN_*` di `.env` (dengan syarat panjang password ≥ 8 & blokir production). Di lingkungan production: dibuat lewat skrip CLI admin terproteksi interaktif, **bukan** lewat migrasi Alembic. |

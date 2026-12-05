@@ -23,7 +23,9 @@ from app.models.registry import register_all_models
 from app.models.session import engine
 from app.modules.aspirations import aspirations_router
 from app.modules.auth import auth_router
+from app.modules.master import master_router
 from app.modules.users import users_router
+from app.modules.workflow import workflow_router
 
 register_all_models()
 
@@ -133,6 +135,8 @@ def _build_api_v1_router() -> APIRouter:
     api_router = APIRouter(prefix=settings.API_V1_STR)
     api_router.include_router(v1_health_router)
     api_router.include_router(aspirations_router)
+    api_router.include_router(master_router)
+    api_router.include_router(workflow_router)
     api_router.include_router(auth_router)
     api_router.include_router(users_router)
     return api_router

@@ -32,7 +32,8 @@ ROLE_DEFINITIONS: Tuple[RoleDefinition, ...] = (
         nama="Ketua Komisi I",
         deskripsi=(
             "Koordinator / Ketua Komisi I (Advokasi & Pengawasan) dengan kewenangan penuh "
-            "dashboard, verifikasi intake, validasi ML, penugasan PIC, kasus, tim, audiensi, dan ekspor."
+            "dashboard, verifikasi intake, validasi ML, penugasan PIC, kasus, tim, audiensi, ekspor, "
+            "serta pengelolaan master data formulir aspirasi (fakultas, program studi, lokasi kejadian, kategori)."
         ),
     ),
     RoleDefinition(
@@ -55,8 +56,8 @@ ROLE_DEFINITIONS: Tuple[RoleDefinition, ...] = (
         kode=PeranPengguna.SUPER_ADMIN.value,
         nama="Admin Super",
         deskripsi=(
-            "Pengelola eksklusif master data (fakultas, program studi, lokasi kejadian, kategori) "
-            "dan manajemen akun pengguna dengan pemisahan tugas dari operasional Komisi I."
+            "Peran administratif terpisah dari operasional Komisi I dan pengelolaan master data formulir "
+            "(memegang user.manage; rincian kewenangan tambahan tetap OPEN sesuai prinsip least privilege)."
         ),
     ),
 )
@@ -166,10 +167,6 @@ PERMISSION_DEFINITIONS: Tuple[PermissionDefinition, ...] = (
 DEFAULT_ROLE_PERMISSION_MATRIX: Dict[str, Tuple[PermissionCode, ...]] = {
     PeranPengguna.SUPER_ADMIN.value: (
         PermissionCode.USER_MANAGE,
-        PermissionCode.MASTER_FAKULTAS_MANAGE,
-        PermissionCode.MASTER_PRODI_MANAGE,
-        PermissionCode.MASTER_LOKASI_MANAGE,
-        PermissionCode.MASTER_KATEGORI_MANAGE,
     ),
     PeranPengguna.KOORDINATOR.value: (
         PermissionCode.ASPIRATION_CREATE,
@@ -183,6 +180,10 @@ DEFAULT_ROLE_PERMISSION_MATRIX: Dict[str, Tuple[PermissionCode, ...]] = {
         PermissionCode.DASHBOARD_VIEW,
         PermissionCode.ADVOCACY_MANAGE,
         PermissionCode.REPORT_EXPORT,
+        PermissionCode.MASTER_FAKULTAS_MANAGE,
+        PermissionCode.MASTER_PRODI_MANAGE,
+        PermissionCode.MASTER_LOKASI_MANAGE,
+        PermissionCode.MASTER_KATEGORI_MANAGE,
     ),
     PeranPengguna.ANGGOTA.value: (
         PermissionCode.ASPIRATION_CREATE,

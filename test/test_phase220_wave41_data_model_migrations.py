@@ -129,7 +129,7 @@ def test_profil_mahasiswa_and_super_admin_rbac_foundation(
 
     async def _verify() -> None:
         async with isolated_test_db.session_factory() as session:
-            # 1. Verify super_admin role & granular permissions in DB
+            # 1. Verify super_admin & koordinator granular permissions in DB (post-1a2b3c4d5e05)
             super_role = (
                 await session.execute(
                     select(Role)
@@ -138,17 +138,31 @@ def test_profil_mahasiswa_and_super_admin_rbac_foundation(
                 )
             ).scalar_one()
             super_perm_codes = {p.kode for p in super_role.permissions if p.is_active}
-            assert super_perm_codes == {
-                PermissionCode.USER_MANAGE.value,
+            assert super_perm_codes == {PermissionCode.USER_MANAGE.value}
+            # Separation of duties: super_admin has zero Commission I operational or form master permissions
+            assert PermissionCode.MASTER_FAKULTAS_MANAGE.value not in super_perm_codes
+            assert PermissionCode.MASTER_PRODI_MANAGE.value not in super_perm_codes
+            assert PermissionCode.MASTER_LOKASI_MANAGE.value not in super_perm_codes
+            assert PermissionCode.MASTER_KATEGORI_MANAGE.value not in super_perm_codes
+            assert PermissionCode.ASPIRATION_VERIFY.value not in super_perm_codes
+            assert PermissionCode.CLASSIFICATION_VALIDATE.value not in super_perm_codes
+            assert PermissionCode.ADVOCACY_MANAGE.value not in super_perm_codes
+
+            koor_role = (
+                await session.execute(
+                    select(Role)
+                    .options(selectinload(Role.permissions))
+                    .where(Role.kode == PeranPengguna.KOORDINATOR.value)
+                )
+            ).scalar_one()
+            koor_perm_codes = {p.kode for p in koor_role.permissions if p.is_active}
+            assert {
                 PermissionCode.MASTER_FAKULTAS_MANAGE.value,
                 PermissionCode.MASTER_PRODI_MANAGE.value,
                 PermissionCode.MASTER_LOKASI_MANAGE.value,
                 PermissionCode.MASTER_KATEGORI_MANAGE.value,
-            }
-            # Separation of duties: super_admin has zero Commission I operational permissions
-            assert PermissionCode.ASPIRATION_VERIFY.value not in super_perm_codes
-            assert PermissionCode.CLASSIFICATION_VALIDATE.value not in super_perm_codes
-            assert PermissionCode.ADVOCACY_MANAGE.value not in super_perm_codes
+            }.issubset(koor_perm_codes)
+            assert PermissionCode.USER_MANAGE.value not in koor_perm_codes
 
             # 2. Verify super_admin user can be stored in pengguna.peran ENUM & resolves rbac_role
             sa_email = "wave41.superadmin@dpm.ums.ac.id"
@@ -394,12 +408,12 @@ def test_alembic_wave41_roundtrip_check_and_rollback_safety_guards(
         conn.close()
 
     try:
-        # 1. Single linear head == 1a2b3c4d5e04
+        # 1. Single linear head == 1a2b3c4d5e05
         heads_proc = _run_alembic(["heads"], safe_target.async_url)
         assert heads_proc.returncode == 0, heads_proc.stderr
         head_lines = [line.strip() for line in heads_proc.stdout.splitlines() if line.strip()]
         assert len(head_lines) == 1
-        assert head_lines[0].startswith("1a2b3c4d5e04")
+        assert head_lines[0].startswith("1a2b3c4d5e05")
 
         # 2. Clean upgrade from base -> 47c83f604605 -> head (simulating non-empty existing DB)
         up_old = _run_alembic(["upgrade", "47c83f604605"], safe_target.async_url)
@@ -411,6 +425,10 @@ def test_alembic_wave41_roundtrip_check_and_rollback_safety_guards(
         # 3. alembic check must report zero ORM/migration drift
         chk_proc = _run_alembic(["check"], safe_target.async_url)
         assert chk_proc.returncode == 0, f"Alembic drift detected:\n{chk_proc.stdout}\n{chk_proc.stderr}"
+
+        # 3b. Reversible downgrade of 1a2b3c4d5e05 -> 1a2b3c4d5e04
+        down_m5_ok = _run_alembic(["downgrade", "1a2b3c4d5e04"], safe_target.async_url)
+        assert down_m5_ok.returncode == 0, f"{down_m5_ok.stdout}\n{down_m5_ok.stderr}"
 
         # 4. Negative guard M-04: refuse downgrade when aspirasi.kategori_id IS NULL exists
         conn = _admin_conn()

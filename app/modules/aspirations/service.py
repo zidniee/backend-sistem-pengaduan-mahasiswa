@@ -585,6 +585,12 @@ class AspirationService:
             and aspiration.survei_kepuasan.deleted_at is None
         )
 
+        latest_public_summary = (
+            public_timeline[-1].catatan_publik
+            if public_timeline
+            else aspiration.catatan_terakhir
+        )
+
         return PublicTrackResponse(
             item=PublicTrackItemResponse(
                 kode_pelacakan=aspiration.kode_pelacakan,
@@ -596,7 +602,7 @@ class AspirationService:
                 status_publik=status_publik,
                 progress_percent=progress_percent,
                 is_publik=aspiration.is_publik,
-                ringkasan_terakhir=aspiration.catatan_terakhir,
+                ringkasan_terakhir=latest_public_summary,
                 created_at=aspiration.created_at,
                 updated_at=aspiration.updated_at,
             ),
@@ -629,6 +635,7 @@ class AspirationService:
                 asp.status_verifikasi,
                 asp.status,
             )
+            pub_tl = _build_public_timeline(asp)
             items.append(
                 PublicFeedItemResponse(
                     kode_pelacakan=asp.kode_pelacakan,
@@ -639,10 +646,12 @@ class AspirationService:
                     status_verifikasi=asp.status_verifikasi.value,
                     status_publik=status_publik,
                     progress_percent=progress_percent,
-                    ringkasan_terakhir=asp.catatan_terakhir,
+                    ringkasan_terakhir=(
+                        pub_tl[-1].catatan_publik if pub_tl else asp.catatan_terakhir
+                    ),
                     created_at=asp.created_at,
                     updated_at=asp.updated_at,
-                    public_timeline=_build_public_timeline(asp),
+                    public_timeline=pub_tl,
                 )
             )
 

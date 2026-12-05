@@ -34,6 +34,7 @@ def test_standalone_model_and_policy_imports_have_no_circular_import() -> None:
     """Every domain model module, RBAC policy, and FastAPI entrypoint must import cleanly standalone."""
     import_statements = [
         "from app.modules.master.models import Fakultas, ProgramStudi, LokasiKejadian",
+        "from app.modules.master.router import router as master_router",
         "from app.modules.aspirations.models import Kategori, Aspirasi, Lampiran, SurveiKepuasan",
         "from app.modules.rbac.policies import DEFAULT_ROLE_PERMISSION_MATRIX, PERMISSION_DEFINITIONS, ROLE_DEFINITIONS",
         "from app.modules.users.models import Pengguna, ProfilPengurus, ProfilMahasiswa, PeranPengguna, KetersediaanPengurus",
@@ -41,8 +42,10 @@ def test_standalone_model_and_policy_imports_have_no_circular_import() -> None:
         "from app.modules.rbac.models import Role, Permission, RolePermission",
         "from app.modules.classification.models import PrediksiML, RiwayatValidasiKlasifikasi",
         "from app.modules.workflow.models import RiwayatStatus, RiwayatPenugasan",
+        "from app.modules.workflow.transitions import validate_case_status_transition",
+        "from app.modules.workflow.router import router as workflow_router",
         "from app.modules.advocacy.models import Audiensi, AudiensiAspirasi, RekomendasiIsu, RiwayatEkspor, AgendaParlemen",
-        "from app.main import app; assert len(app.openapi()['paths']) == 15",
+        "from app.main import app; assert len(app.openapi()['paths']) == 33",
     ]
     for stmt in import_statements:
         proc = subprocess.run(

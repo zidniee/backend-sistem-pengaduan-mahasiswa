@@ -601,7 +601,7 @@ Field yang dikembalikan pada `/login`, `/refresh`, dan `/me`:
 ### 3.4 Metadata (`/api/v1/meta`)
 
 #### 13) `GET /api/v1/meta/categories` `[Implemented]`
-- **Tujuan:** Mengambil seluruh master kategori aspirasi aktif (`is_active = True`) yang belum dihapus lunak (`deleted_at IS NULL`) dari tabel MySQL `kategori`, terurut deterministik berdasarkan `id ASC`. *(Catatan Phase 2.2.0: kategori tidak lagi dipilih mahasiswa pada form pengajuan publik, tetapi endpoint ini tetap aktif untuk referensi filter/dashboard internal dan akan disinkronkan dengan pengelolaan master oleh `super_admin`.)*
+- **Tujuan:** Mengambil seluruh master kategori aspirasi aktif (`is_active = True`) yang belum dihapus lunak (`deleted_at IS NULL`) dari tabel MySQL `kategori`, terurut deterministik berdasarkan `id ASC`. *(Catatan Phase 2.2.0: kategori tidak lagi dipilih mahasiswa pada form pengajuan publik, tetapi endpoint ini tetap aktif untuk referensi filter/dashboard internal dan disinkronkan dengan pengelolaan master oleh Ketua Komisi I (`koordinator`) melalui `master.kategori.manage`.)*
 - **Authentication / Permission:** Publik (tanpa cookie sesi maupun RBAC; read-only `GET`, menolak `POST`/`PUT`/`PATCH`/`DELETE` dengan `405 METHOD_NOT_ALLOWED`).
 - **Rate Limit:** Global `RateLimitMiddleware` (`60/minute`).
 - **Response Schema (`CategoryListResponse`):** `{ "categories": [{ "id": int, "nama": str, "deskripsi": str | null, "target_sla_hari": int }] }`. Tidak mengekspos kolom audit internal (`created_at`, `updated_at`, `deleted_at`, `is_active`). Mengembalikan `{ "categories": [] }` (`200 OK`) bila tidak ada kategori aktif.
@@ -662,7 +662,7 @@ Field yang dikembalikan pada `/login`, `/refresh`, dan `/me`:
 2. **Halaman `/aspirasi/lacak` (`GET /api/public/aspirations/[ticket]` → `POST /api/v1/public/aspirations/track` `PROPOSED` / `GET /api/v1/my/aspirations`):**
    - Prototipe saat ini hanya menerima 1 faktor (`ticket`). Saat bermigrasi ke FastAPI, pelacakan tanpa login wajib menambahkan input **Kode Akses Rahasia** (aktif hingga `Selesai + 30 hari`), sedangkan pengguna login melacak melalui riwayat akunnya.
 3. **Halaman `/aspirasi/progres` & `/aspirasi/statistik`:** Masih membaca data statis TypeScript; targetnya membaca `GET /api/v1/public/aspirations` (khusus `is_publik = true` untuk *workflow tracking* tindakan Komisi tanpa kode akses/PII) dan `GET /api/v1/public/aspirations/statistics`.
-4. **Endpoint `/api/v1/users*` & Master Data `super_admin`:** Belum memiliki antarmuka UI di Next.js (`[Planned]`).
+4. **Endpoint `/api/v1/users*` & Manajemen Master Data Formulir (`/api/v1/admin/meta/*`):** Belum memiliki antarmuka UI di Next.js (`[Planned]`).
 5. **Halaman `/register`:** `RegisterForm.tsx` bersifat gate client-side; `authService.register()` melempar `403 REGISTRATION_MANAGED_BY_SECRETARIAT`.
 
 ---
@@ -672,15 +672,19 @@ Field yang dikembalikan pada `/login`, `/refresh`, dan `/me`:
 > [!CAUTION]
 > Seluruh endpoint dalam Bagian C berstatus **`[Planned]`** — **belum diimplementasikan** di router FastAPI dan **belum ada** di skema OpenAPI `3.1.0`. Kontrak pada §5.1–§5.2 mencerminkan aturan bisnis final Phase 2.2.0 ([business-rules.md](./business-rules.md)) dengan pembedaan label `DECIDED` / `PROPOSED` / `OPEN`. Seluruh payload sukses menggunakan **payload domain langsung `snake_case`** (`OPEN-03` RESOLVED) dan seluruh error menggunakan `{ error, code, details }`.
 
-### 5.1 Metadata Publik & Master Data Khusus `super_admin` `[Planned]`
+### 5.1 Metadata Publik & Pengelolaan Master Data Formulir (Ketua Komisi I / `master.*.manage`)
 
-| Method | Path Usulan | Tujuan | Aktor / Auth Target | Status Keputusan |
+| Method | Path | Tujuan | Aktor / Auth & Permission | Status |
 | :--- | :--- | :--- | :--- | :---: |
-| `GET` | `/api/v1/meta/faculties` | Daftar master `fakultas` aktif (non-deleted) untuk dropdown asal pelapor opsional. | Publik | `DECIDED` (mekanisme) · `PROPOSED` (path) |
-| `GET` | `/api/v1/meta/study-programs` | Daftar master `program_studi` aktif dengan filter opsional `?fakultas_id=` (cascading dropdown). | Publik | `DECIDED` (mekanisme) · `PROPOSED` (path) |
-| `GET` | `/api/v1/meta/locations` | Daftar master `lokasi_kejadian` aktif (`nama_gedung`, `lantai`) untuk opsi "Lokasi terdaftar". | Publik | `DECIDED` (mekanisme) · `PROPOSED` (path) |
-| `GET` | `/api/v1/meta/target-units` | Daftar master `unit_tujuan` aktif untuk filter & referensi ML/Komisi I. | Publik / Internal | `PROPOSED` |
-| `GET`/`POST`/`PATCH`/`DELETE` | `/api/v1/admin/meta/{faculties,study-programs,locations,categories,target-units}` | CRUD penuh seluruh master data (tambah/ubah/nonaktif/soft-delete). Data operasional awal dibiarkan kosong untuk diisi Admin Super. | `CurrentUser` + role **`super_admin`** + CSRF | `DECIDED` (kewenangan `super_admin`) · `PROPOSED` (path) |
+| `GET` | `/api/v1/meta/faculties` | Daftar master `fakultas` aktif (non-deleted) untuk dropdown asal pelapor opsional. | Publik (read-only) | `[Implemented — Gelombang 4.3]` (`DECIDED`) |
+| `GET` | `/api/v1/meta/study-programs` | Daftar master `program_studi` aktif dengan induk `fakultas` aktif; filter opsional `?fakultas_id=` (cascading dropdown). | Publik (read-only) | `[Implemented — Gelombang 4.3]` (`DECIDED`) |
+| `GET` | `/api/v1/meta/locations` | Daftar master `lokasi_kejadian` aktif (`nama_gedung`, `lantai`, `keterangan`) untuk opsi "Lokasi terdaftar". | Publik (read-only) | `[Implemented — Gelombang 4.3]` (`DECIDED`) |
+| `GET` | `/api/v1/meta/target-units` | Daftar master `unit_tujuan` aktif untuk filter & referensi ML/Komisi I. | Publik / Internal | `[Planned]` (`PROPOSED` · `O-02 OPEN`) |
+| `GET`/`POST`/`PATCH`/`DELETE` | `/api/v1/admin/meta/{faculties,study-programs,locations,categories}` | CRUD master data formulir (list terpaginasi dengan search/filter/sort, detail beserta ringkasan referensi, tambah, ubah/nonaktifkan `is_active`, serta soft delete yang menolak `409 MASTER_DATA_IN_USE` bila sudah direferensikan). Data operasional awal dibiarkan kosong untuk diisi Ketua Komisi I. | `CurrentUser` + permission granular (`master.fakultas.manage`, `master.prodi.manage`, `master.lokasi.manage`, `master.kategori.manage` — dipegang **Ketua Komisi I / `koordinator`**) + CSRF pada `POST`/`PATCH`/`DELETE` | `[Implemented — Gelombang 4.3]` (`DECIDED` kewenangan Ketua Komisi I & permission-based · `PROPOSED` path) |
+| `GET`/`POST`/`PATCH`/`DELETE` | `/api/v1/admin/meta/target-units` | CRUD master `unit_tujuan` (ditunda hingga daftar & aturan routing `O-02` ditetapkan). | *Menunggu keputusan `O-02`* | `[Planned]` (`OPEN`) |
+
+> [!NOTE]
+> **Aturan Otorisasi Master Data Formulir:** Penegakan akses pada `/api/v1/admin/meta/*` menggunakan evaluasi **permission RBAC granular live dari database** (`require_permissions(...)`), bukan pemeriksaan nama role semata. Secara default, keempat izin `master.{fakultas,prodi,lokasi,kategori}.manage` hanya diberikan kepada **Ketua Komisi I (`koordinator`)**; `anggota`, `mahasiswa`, maupun `super_admin` ditolak `403 FORBIDDEN_PERMISSION` tanpa izin eksplisit. Peran `super_admin` tetap terpisah (memegang `user.manage`; rincian kewenangan tambahannya tetap `OPEN`).
 
 *(Master `kampus` dihapus dari kontrak target karena telah diwakilkan oleh `lokasi_kejadian`.)*
 
@@ -764,26 +768,27 @@ Field yang dikembalikan pada `/login`, `/refresh`, dan `/me`:
 }
 ```
 
-### 5.3 Aspirations Intake, Visibility, Attachment & ML Classification HITL `[Planned]`
+### 5.3 Aspirations Intake, Visibility, Attachment & ML Classification HITL `[Sebagian Implemented — Gelombang 4.4]`
 
-| Method | Path Usulan | Tujuan | Aktor / Permission Target | Status |
+| Method | Path | Tujuan | Aktor / Permission | Status |
 | :--- | :--- | :--- | :--- | :---: |
-| `GET` | `/api/v1/dashboard/aspirations` | Daftar & filter aspirasi masuk Komisi I terpaginasi (`/dashboard/aspirasi`); menyembunyikan identitas & kontak pada baris anonim di daftar. | `CurrentUser` + `aspiration.view` (`koordinator`) | `[Planned]` |
+| `GET` | `/api/v1/dashboard/aspirations` | Daftar & filter aspirasi masuk Komisi I terpaginasi (`/dashboard/aspirasi`); menyembunyikan identitas & kontak pada baris anonim di daftar dan mencegah *search oracle* pada kontak anonim. | `CurrentUser` + `aspiration.view` (`koordinator`) | **`[Implemented — Gelombang 4.4]`** |
 | `POST` | `/api/v1/dashboard/aspirations` | Pencatatan aspirasi manual langsung oleh pengurus dari dashboard *(hadir di frontend prototype)*. | `CurrentUser` + `aspiration.create` / `aspiration.verify` + CSRF | `[Planned]` |
-| `GET` | `/api/v1/dashboard/aspirations/{id}` | Detail aspirasi lengkap, 3 rekomendasi ML tanpa confidence %, status inferensi ML, riwayat koreksi & verifikasi. Pada mode anonim, identitas pribadi disembunyikan; kontak sukarela (`email`/`whatsapp`) hanya dapat diakses sesuai kewenangan (`koordinator` & `anggota` PIC kasus terkait). | `CurrentUser` + `aspiration.view` | `[Planned]` |
-| `PATCH` | `/api/v1/dashboard/aspirations/{id}` | Verifikasi intake (`accept`, `request_info`, `reject`), pengaturan publikasi (`is_publik`, opsional `alasan_pembatasan_publik`), dan/atau validasi/koreksi klasifikasi ML (`validate_classification`). | `CurrentUser` + `aspiration.verify` / `classification.validate` + CSRF | `[Planned]` |
+| `GET` | `/api/v1/dashboard/aspirations/{aspiration_id}` | Detail aspirasi lengkap, linimasa `riwayat_status`, dan `riwayat_penugasan`. Pada mode anonim, identitas pribadi disembunyikan; kontak sukarela (`email`/`whatsapp`) hanya dapat diakses sesuai kewenangan pada blok `kontak_tindak_lanjut`. *(Rekomendasi ML belum disertakan di Gelombang 4.4.)* | `CurrentUser` + `aspiration.view` | **`[Implemented — Gelombang 4.4]`** |
+| `PATCH` | `/api/v1/dashboard/aspirations/{aspiration_id}` | Verifikasi intake (`accept`, `request_info`, `reopen_verification`, `reject`), pengaturan publikasi (`is_publik`, opsional `alasan_pembatasan_publik`), serta penetapan manual opsional `kategori_id`/`urgensi`. *(Validasi ML `validate_classification` masih `[Planned]`.)* | `CurrentUser` + `aspiration.verify` + CSRF | **`[Implemented — Gelombang 4.4]`** |
 | `POST` | `/api/v1/dashboard/aspirations/{id}/reclassify` | Memicu pemrosesan ulang (*retry*) klasifikasi ML saat `status_inferensi = 'gagal'` tanpa menghapus riwayat validasi petugas (`PROPOSED`). | `CurrentUser` + `classification.validate` + CSRF | `[Planned]` |
-| `POST` | `/api/v1/dashboard/aspirations/{id}/promote` | Promosi aspirasi terverifikasi menjadi Kasus Operasional (`nomor_kasus`, `tenggat_sla`, optional PIC). | `CurrentUser` + `aspiration.assign` + CSRF | `[Planned]` |
+| `POST` | `/api/v1/dashboard/aspirations/{aspiration_id}/promote` | Promosi aspirasi terverifikasi menjadi Kasus Operasional (`nomor_kasus`, `tenggat_sla`, opsional PIC awal + `riwayat_penugasan`). | `CurrentUser` + `aspiration.assign` + CSRF | **`[Implemented — Gelombang 4.4]`** |
 | `GET` | `/api/v1/dashboard/attachments/{attachmentId}/download` | Unduhan biner lampiran privat di luar webroot dengan pemeriksaan kepemilikan kasus. | `CurrentUser` + `aspiration.view` atau `case.view_own` (BOLA PIC) | `[Planned]` |
 
-### 5.4 Cases, Workflow & Team Management `[Planned]`
+### 5.4 Cases, Workflow & Team Management `[Sebagian Implemented — Gelombang 4.4]`
 
-| Method | Path Usulan | Tujuan | Aktor / Permission Target | Status |
+| Method | Path | Tujuan | Aktor / Permission | Status |
 | :--- | :--- | :--- | :--- | :---: |
-| `GET` | `/api/v1/dashboard/cases` | Daftar/Kanban kasus operasional & Live Board (`mode=board` khusus `dashboard.view`; `anggota` terkunci PIC sendiri). | `CurrentUser` + `aspiration.view` atau `case.view_own` | `[Planned]` |
-| `GET` | `/api/v1/dashboard/cases/{id}` | Detail kasus operasional + aspirasi asal + ML read-only + riwayat penugasan + linimasa + audiensi terkait. | `CurrentUser` + `ensure_case_access` (BOLA) | `[Planned]` |
-| `PATCH` | `/api/v1/dashboard/cases/{id}` | Update progres kasus; ubah prioritas, eskalasi, penutupan (`Selesai`), dan aksi Live Board dibatasi hanya `aspiration.resolve` (`koordinator`). | `CurrentUser` + `aspiration.update` / `aspiration.resolve` + CSRF + BOLA | `[Planned]` |
-| `POST` | `/api/v1/dashboard/cases/{id}/assign` | Penetapan atau pengalihan PIC anggota (`riwayat_penugasan` + `riwayat_status`). | `CurrentUser` + `aspiration.assign` + CSRF | `[Planned]` |
+| `GET` | `/api/v1/dashboard/cases` | Daftar kasus operasional terpaginasi (`anggota` otomatis terkunci ke kasus PIC sendiri di sisi server; `koordinator` melihat seluruh kasus dengan filter `penanggung_jawab_id`/`unassigned`). | `CurrentUser` + `aspiration.view` atau `case.view_own` | **`[Implemented — Gelombang 4.4]`** |
+| `GET` | `/api/v1/dashboard/cases/{case_id}` | Detail kasus operasional + linimasa `riwayat_status` + `riwayat_penugasan` + kontak tindak lanjut terbatas (BOLA PIC). | `CurrentUser` + `ensure_case_access` (BOLA) | **`[Implemented — Gelombang 4.4]`** |
+| `GET` | `/api/v1/dashboard/cases/{case_id}/history` | Riwayat perubahan status, catatan tindak lanjut (publik & internal), dan audit penugasan PIC kasus secara append-only (BOLA PIC). | `CurrentUser` + `ensure_case_access` (BOLA) | **`[Implemented — Gelombang 4.4]`** |
+| `PATCH` | `/api/v1/dashboard/cases/{case_id}` | Update progres/catatan tindak lanjut kasus; ubah prioritas, eskalasi, penutupan (`Selesai` + set `kode_akses_expires_at = selesai_pada + 30 hari`), dan pembukaan kembali (`Selesai -> Ditindaklanjuti` + reset expiry) dibatasi hanya `aspiration.resolve` (`koordinator`). | `CurrentUser` + `aspiration.update` / `aspiration.resolve` + CSRF + BOLA | **`[Implemented — Gelombang 4.4]`** |
+| `POST` | `/api/v1/dashboard/cases/{case_id}/assign` | Penetapan atau pengalihan PIC pengurus Komisi I aktif (`riwayat_penugasan` + `riwayat_status` + `workload_advisory` non-blocking). | `CurrentUser` + `aspiration.assign` + CSRF | **`[Implemented — Gelombang 4.4]`** |
 | `GET` | `/api/v1/dashboard/team` | Direktori tim, utilisasi kapasitas aktif, dan statistik kinerja per anggota per periode. | `CurrentUser` + `dashboard.view` (`koordinator`) | `[Planned]` |
 
 ### 5.5 Advocacy, Dashboard Summary, Reports & Lanjutan `[Planned]`

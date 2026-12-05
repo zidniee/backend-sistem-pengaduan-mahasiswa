@@ -40,9 +40,9 @@ Seluruh aturan pada dokumen ini menggunakan tepat tiga label klasifikasi:
 1. **Mahasiswa Tidak Memilih Kategori (`DECIDED`):**
    - Pada formulir pengiriman aspirasi publik (`POST /api/v1/public/aspirations` `[Planned]`), mahasiswa **tidak** memilih kategori aspirasi secara manual.
    - Kategori, prioritas (`urgensi`), dan unit tujuan ditetapkan melalui **klasifikasi Machine Learning (Linear SVM + TF-IDF)** dan/atau **verifikasi serta koreksi oleh Ketua Komisi I** (Human-in-the-Loop).
-2. **Kategori Bersifat Data-Driven & Dikelola `super_admin` (`DECIDED`):**
+2. **Kategori Bersifat Data-Driven & Dikelola Ketua Komisi I (`DECIDED`):**
    - Enam baris awal pada tabel `kategori` ([app/models/seed.py](../app/models/seed.py#L97-L128)) yang saat ini disajikan oleh `GET /api/v1/meta/categories` (`[Implemented]`) hanyalah data seed awal untuk fondasi dan pengujian — **bukan** daftar final label training ML.
-   - Penyesuaian, penambahan, penonaktifan, dan pemeliharaan master kategori dilakukan oleh peran **`super_admin`** melalui fitur master data (`[Target — Tahap 3/4]`).
+   - Penyesuaian, penambahan, penonaktifan, dan pemeliharaan master kategori dilakukan oleh **Ketua Komisi I (`koordinator`)** melalui fitur master data berbasis permission granular (`master.kategori.manage`).
 3. **Prioritas Integrasi ML & Konsekuensi `kategori_id NULLABLE` (`DECIDED` urutan · `PROPOSED` skema):**
    - Pipeline integrasi klasifikasi ML dibangun dan dihubungkan lebih dulu sebelum training dataset kategori final dibekukan.
    - Karena mahasiswa tidak mengirim kategori dan aspirasi **wajib tetap tersimpan** saat model ML belum dilatih atau mengalami kegagalan inferensi (*graceful degradation*), kolom `aspirasi.kategori_id` direncanakan diubah dari `NOT NULL` menjadi **`NULLABLE`** pada Tahap 3 (`PROPOSED`).
@@ -136,14 +136,18 @@ Sistem mendukung tepat **3 model pengiriman** dengan perilaku identitas dan pela
 
 ---
 
-## 5. Tata Kelola Master Data & Peran `super_admin`
+## 5. Tata Kelola Master Data Formulir & Kedudukan `super_admin`
 
-### 5.1 Kewenangan Eksklusif `super_admin` (`DECIDED` Bisnis · `PROPOSED` Skema RBAC)
+### 5.1 Kewenangan Pengelolaan Master Data oleh Ketua Komisi I (`DECIDED`)
 
-- Ditetapkan peran ke-4 baru **`super_admin`** (Admin Super) sebagai pengelola eksklusif seluruh **Master Data** dan diarahkan menjadi pemegang izin **`user.manage`** (menjawab `OPEN-01` dengan pemisahan tugas yang bersih dari operasional Komisi I).
-- Ketua Komisi (`koordinator`), Anggota Komisi (`anggota`), dan Mahasiswa (`mahasiswa`) **tidak** memiliki kewenangan CRUD atas master data.
+- Pengelolaan master data yang digunakan pada formulir aspirasi (**`fakultas`**, **`program_studi`**, **`lokasi_kejadian`**, dan **`kategori`**) merupakan tanggung jawab **Ketua Komisi I (`koordinator`)** dan ditegakkan di backend melalui permission RBAC granular (`master.fakultas.manage`, `master.prodi.manage`, `master.lokasi.manage`, `master.kategori.manage`), bukan semata pemeriksaan nama role.
+- Ketua Komisi I berwenang menambah, melihat/mencari, mengubah, serta menonaktifkan/mengarsipkan (soft delete) data master yang tidak lagi digunakan, dengan perlindungan penuh agar data master yang sudah direferensikan oleh data operasional/aspirasi tidak dihapus permanen.
+- Anggota Komisi I (`anggota`), Mahasiswa (`mahasiswa`), maupun role lain **tidak otomatis** memiliki hak mengelola master data formulir tanpa permission eksplisit.
+- **Kedudukan Peran `super_admin` (`DECIDED` pemisahan · `OPEN` rincian tugas tambahan):**
+  - `super_admin` tetap dipertahankan sebagai role tersendiri dalam sistem (terpisah dari operasional Komisi I dan tidak memiliki izin operasional Komisi I).
+  - `super_admin` **bukan** pengelola otomatis master data formulir aspirasi. Rincian kewenangan tambahan `super_admin` di luar `user.manage` tetap berstatus **`OPEN` / belum ditentukan** (tidak boleh dikarang).
 - **Kebijakan Data Awal (`DECIDED`):**
-  - Tabel master operasional **`fakultas`**, **`program_studi`**, dan **`lokasi_kejadian`** dibiarkan **kosong pada awal deployment** agar diisi, ditambah, diubah, dan dinonaktifkan langsung oleh `super_admin`.
+  - Tabel master operasional **`fakultas`**, **`program_studi`**, dan **`lokasi_kejadian`** dibiarkan **kosong pada awal deployment** agar diisi, ditambah, diubah, dan dinonaktifkan langsung oleh **Ketua Komisi I (`koordinator`)**.
   - Khusus untuk **pengujian otomatis (`test/`)**, diperbolehkan menyisipkan fixture data uji realistis sesuai lingkungan UMS pada database testing terisolasi (`db_pengaduan_aspirasi_pytest`).
 - **Master `kampus` Dihapus (`DECIDED`):** Kebutuhan lokasi kampus sudah diwakilkan oleh master **`lokasi_kejadian`**.
 
@@ -151,11 +155,11 @@ Sistem mendukung tepat **3 model pengiriman** dengan perilaku identitas dan pela
 
 | Master Data | Status | Pengelola | Kebijakan Data Isi | Catatan Relasi |
 | :--- | :---: | :---: | :--- | :--- |
-| **`fakultas`** | `DECIDED` (mekanisme) · `PROPOSED` (skema) | `super_admin` | Kosong saat awal; diisi `super_admin` *(12 fakultas di frontend hanya acuan awal)* | Induk bagi `program_studi`; opsional sebagai asal pelapor pada `aspirasi`. |
-| **`program_studi`** | `DECIDED` (mekanisme) · `PROPOSED` (skema) | `super_admin` | Kosong saat awal; diisi `super_admin` | Memiliki `fakultas_id NOT NULL -> fakultas.id`; dropdown dinamis bergantung fakultas; opsional pada `aspirasi`. |
-| **`lokasi_kejadian`** | `DECIDED` (mekanisme 3 pilihan) · `PROPOSED` (skema) | `super_admin` | Kosong saat awal; diisi `super_admin` *(contoh Gedung J Lt. 1–4 hanya ilustrasi)* | Menyimpan `nama_gedung`, `lantai`, `is_active`, timestamps; dirujuk `aspirasi.lokasi_id`. |
-| **`kategori`** | `DECIDED` (tabel & read API `[Implemented]`) | `super_admin` | **`OPEN`:** Daftar final & label training ML menyusul setelah ditentukan pemilik proyek | Dirujuk `aspirasi.kategori_id` (Target `NULLABLE`) & `prediksi_ml`. |
-| **`unit_tujuan`** | **`PROPOSED`** | `super_admin` | **`OPEN`:** Belum dibuat; pengisian menyusul bersama pembangunan ML | Target routing klasifikasi ML & tindak lanjut Komisi I. |
+| **`fakultas`** | `DECIDED` | Ketua Komisi I (`koordinator` · `master.fakultas.manage`) | Kosong saat awal; diisi Ketua Komisi I *(12 fakultas di frontend hanya acuan awal)* | Induk bagi `program_studi`; opsional sebagai asal pelapor pada `aspirasi`. |
+| **`program_studi`** | `DECIDED` | Ketua Komisi I (`koordinator` · `master.prodi.manage`) | Kosong saat awal; diisi Ketua Komisi I | Memiliki `fakultas_id NOT NULL -> fakultas.id`; dropdown dinamis bergantung fakultas; opsional pada `aspirasi`. |
+| **`lokasi_kejadian`** | `DECIDED` | Ketua Komisi I (`koordinator` · `master.lokasi.manage`) | Kosong saat awal; diisi Ketua Komisi I *(contoh Gedung J Lt. 1–4 hanya ilustrasi)* | Menyimpan `nama_gedung`, `lantai`, `is_active`, timestamps; dirujuk `aspirasi.lokasi_id`. |
+| **`kategori`** | `DECIDED` (pengelola & CRUD) · `OPEN` (`O-01` label ML) | Ketua Komisi I (`koordinator` · `master.kategori.manage`) | **`OPEN`:** Daftar final & label training ML menyusul setelah ditentukan pemilik proyek | Dirujuk `aspirasi.kategori_id` (`NULLABLE`) & `prediksi_ml`. |
+| **`unit_tujuan`** | **`PROPOSED` / `OPEN` (`O-02`)** | *Belum ditetapkan (`OPEN`)* | **`OPEN`:** Belum dibuat; pengisian & CRUD menyusul bersama penetapan aturan routing & ML | Target routing klasifikasi ML & tindak lanjut Komisi I. |
 
 ### 5.3 Aturan Lokasi Kejadian 3 Pilihan (`DECIDED`)
 
@@ -163,7 +167,7 @@ Form pengajuan menyediakan tepat 3 pilihan lokasi kejadian yang saling eksklusif
 
 | Pilihan Lokasi Mahasiswa | `lokasi_id` | `lokasi_lainnya` | Contoh Penggunaan |
 | :--- | :---: | :---: | :--- |
-| **1. Lokasi terdaftar** | **Terisi** (FK aktif ke `lokasi_kejadian.id`) | **`NULL`** | Gedung & lantai resmi yang telah diinput `super_admin` (mis. ilustrasi: Gedung J Lantai 2). |
+| **1. Lokasi terdaftar** | **Terisi** (FK aktif ke `lokasi_kejadian.id`) | **`NULL`** | Gedung & lantai resmi yang telah diinput Ketua Komisi I (mis. ilustrasi: Gedung J Lantai 2). |
 | **2. Lokasi lainnya** | **`NULL`** | **Terisi** (`min=3`, `max=200`) | Area parkir belakang kampus, halaman fakultas, sekitar fasilitas kampus. |
 | **3. Tidak ada lokasi terkait** | **`NULL`** | **`NULL`** | Permasalahan administrasi, birokrasi, kebijakan akademik, layanan daring/SIA. |
 
@@ -367,4 +371,5 @@ stateDiagram-v2
 1. **`O-01` (`OPEN-02`):** Daftar final isi tabel `kategori` & dataset training model Linear SVM (menunggu penentuan pemilik proyek).
 2. **`O-02`:** Daftar final isi `unit_tujuan` UMS (menunggu penyusunan pemilik proyek & pembangunan ML).
 3. **`O-03`:** Kebijakan pemulihan / kirim ulang kode akses rahasia bagi pelapor tanpa login yang menyertakan email sebelum batas 30 hari pasca-`Selesai`.
-*(Catatan: Isi data operasional `fakultas`, `program_studi`, dan `lokasi_kejadian` tidak lagi menjadi blocker karena telah diputuskan `DECIDED` dikosongkan pada awal sistem untuk diisi langsung oleh `super_admin`, sementara pengujian otomatis memakai fixture data UMS.)*
+4. **`O-04` (Rincian Tugas Tambahan `super_admin`):** Peran `super_admin` dipertahankan terpisah dari operasional Komisi I dan tidak otomatis mengelola master data formulir aspirasi; rincian kewenangan tambahan di luar `user.manage` tetap belum ditentukan (`OPEN`).
+*(Catatan: Isi data operasional `fakultas`, `program_studi`, dan `lokasi_kejadian` tidak lagi menjadi blocker karena telah diputuskan `DECIDED` dikosongkan pada awal sistem untuk diisi langsung oleh Ketua Komisi I (`koordinator`), sementara pengujian otomatis memakai fixture data UMS.)*

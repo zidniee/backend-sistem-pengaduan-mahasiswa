@@ -1,0 +1,218 @@
+from typing import Any, Dict, List, Optional, Tuple
+
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.modules.aspirations.models import (
+    Aspirasi,
+    Kategori,
+    ModeIdentitas,
+    StatusAspirasi,
+    StatusVerifikasi,
+    UrgensiAspirasi,
+)
+from app.modules.users.models import Pengguna
+from app.modules.workflow.models import RiwayatPenugasan, RiwayatStatus
+from app.modules.workflow.transitions import ACTIVE_CASE_STATUSES
+
+
+def _escape_like_pattern(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+class WorkflowRepository:
+    """Async SQLAlchemy repository for Commission I workflow, PIC assignments, and history."""
+
+    SORT_MAP: Dict[str, Any] = {
+        "id": Aspirasi.id,
+        "created_at": Aspirasi.created_at,
+        "updated_at": Aspirasi.updated_at,
+        "tenggat_sla": Aspirasi.tenggat_sla,
+        "urgensi": Aspirasi.urgensi,
+        "status": Aspirasi.status,
+    }
+
+    @classmethod
+    def _build_order_clauses(cls, sort_by: str, sort_order: str) -> list[Any]:
+        col = cls.SORT_MAP[sort_by]
+        primary = col.desc() if sort_order == "desc" else col.asc()
+        if col is Aspirasi.id:
+            return [primary]
+        tie = Aspirasi.id.desc() if sort_order == "desc" else Aspirasi.id.asc()
+        return [primary, tie]
+
+    @staticmethod
+    def _privacy_safe_search_condition(search: str) -> Any:
+        """Prevent search oracle on anonymous rows (R-INT-01): never search anonymous PII/contacts."""
+        pattern = f"%{_escape_like_pattern(search.strip().lower())}%"
+        return or_(
+            func.lower(Aspirasi.kode_pelacakan).like(pattern, escape="\\"),
+            func.lower(Aspirasi.nomor_kasus).like(pattern, escape="\\"),
+            func.lower(Aspirasi.judul).like(pattern, escape="\\"),
+            func.lower(Aspirasi.isi).like(pattern, escape="\\"),
+            and_(
+                Aspirasi.mode_identitas == ModeIdentitas.TERIDENTIFIKASI,
+                or_(
+                    func.lower(Aspirasi.nama_pelapor).like(pattern, escape="\\"),
+                    func.lower(Aspirasi.nim_pelapor).like(pattern, escape="\\"),
+                ),
+            ),
+        )
+
+    @staticmethod
+    def _detail_load_options() -> tuple[Any, ...]:
+        return (
+            selectinload(Aspirasi.kategori),
+            selectinload(Aspirasi.fakultas_ref),
+            selectinload(Aspirasi.program_studi_ref),
+            selectinload(Aspirasi.lokasi),
+            selectinload(Aspirasi.diverifikasi_oleh),
+            selectinload(Aspirasi.dipromosikan_oleh),
+            selectinload(Aspirasi.penanggung_jawab),
+            selectinload(Aspirasi.lampiran),
+            selectinload(Aspirasi.riwayat_status).selectinload(RiwayatStatus.pengguna),
+            selectinload(Aspirasi.riwayat_penugasan).selectinload(RiwayatPenugasan.pic_sebelumnya),
+            selectinload(Aspirasi.riwayat_penugasan).selectinload(RiwayatPenugasan.pic_baru),
+            selectinload(Aspirasi.riwayat_penugasan).selectinload(RiwayatPenugasan.ditugaskan_oleh),
+        )
+
+    @classmethod
+    async def list_aspirations(
+        cls,
+        session: AsyncSession,
+        *,
+        page: int,
+        limit: int,
+        cases_only: bool = False,
+        search: Optional[str] = None,
+        status_verifikasi: Optional[StatusVerifikasi] = None,
+        status: Optional[StatusAspirasi] = None,
+        urgensi: Optional[UrgensiAspirasi] = None,
+        kategori_id: Optional[int] = None,
+        is_publik: Optional[bool] = None,
+        dieskalasi: Optional[bool] = None,
+        penanggung_jawab_id: Optional[int] = None,
+        unassigned_only: bool = False,
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+    ) -> Tuple[List[Aspirasi], int]:
+        conditions: list[Any] = [Aspirasi.deleted_at.is_(None)]
+
+        if cases_only:
+            conditions.append(Aspirasi.status_verifikasi == StatusVerifikasi.DITERUSKAN_KASUS)
+            conditions.append(Aspirasi.nomor_kasus.is_not(None))
+
+        if status_verifikasi is not None:
+            conditions.append(Aspirasi.status_verifikasi == status_verifikasi)
+        if status is not None:
+            conditions.append(Aspirasi.status == status)
+        if urgensi is not None:
+            conditions.append(Aspirasi.urgensi == urgensi)
+        if kategori_id is not None:
+            conditions.append(Aspirasi.kategori_id == kategori_id)
+        if is_publik is not None:
+            conditions.append(Aspirasi.is_publik.is_(is_publik))
+        if dieskalasi is not None:
+            conditions.append(Aspirasi.dieskalasi.is_(dieskalasi))
+        if unassigned_only:
+            conditions.append(Aspirasi.penanggung_jawab_id.is_(None))
+        elif penanggung_jawab_id is not None:
+            conditions.append(Aspirasi.penanggung_jawab_id == penanggung_jawab_id)
+
+        if search and search.strip():
+            conditions.append(cls._privacy_safe_search_condition(search))
+
+        count_stmt = select(func.count(Aspirasi.id)).where(*conditions)
+        total_items = int((await session.execute(count_stmt)).scalar_one() or 0)
+
+        items_stmt = (
+            select(Aspirasi)
+            .options(
+                selectinload(Aspirasi.kategori),
+                selectinload(Aspirasi.penanggung_jawab),
+            )
+            .where(*conditions)
+            .order_by(*cls._build_order_clauses(sort_by, sort_order))
+            .offset((page - 1) * limit)
+            .limit(limit)
+        )
+        items = list((await session.execute(items_stmt)).scalars().all())
+        return items, total_items
+
+    @classmethod
+    async def get_aspiration_detail_by_id(
+        cls,
+        session: AsyncSession,
+        aspiration_id: int,
+    ) -> Optional[Aspirasi]:
+        stmt = (
+            select(Aspirasi)
+            .options(*cls._detail_load_options())
+            .execution_options(populate_existing=True)
+            .where(
+                Aspirasi.id == aspiration_id,
+                Aspirasi.deleted_at.is_(None),
+            )
+        )
+        return (await session.execute(stmt)).scalar_one_or_none()
+
+    @classmethod
+    async def get_case_detail_by_id(
+        cls,
+        session: AsyncSession,
+        case_id: int,
+    ) -> Optional[Aspirasi]:
+        stmt = (
+            select(Aspirasi)
+            .options(*cls._detail_load_options())
+            .execution_options(populate_existing=True)
+            .where(
+                Aspirasi.id == case_id,
+                Aspirasi.deleted_at.is_(None),
+                Aspirasi.status_verifikasi == StatusVerifikasi.DITERUSKAN_KASUS,
+                Aspirasi.nomor_kasus.is_not(None),
+            )
+        )
+        return (await session.execute(stmt)).scalar_one_or_none()
+
+    @staticmethod
+    async def get_active_category_by_id(
+        session: AsyncSession,
+        category_id: int,
+    ) -> Optional[Kategori]:
+        stmt = select(Kategori).where(
+            Kategori.id == category_id,
+            Kategori.is_active.is_(True),
+            Kategori.deleted_at.is_(None),
+        )
+        return (await session.execute(stmt)).scalar_one_or_none()
+
+    @staticmethod
+    async def get_pic_candidate_by_id(
+        session: AsyncSession,
+        user_id: int,
+    ) -> Optional[Pengguna]:
+        stmt = (
+            select(Pengguna)
+            .options(selectinload(Pengguna.profil_pengurus))
+            .where(
+                Pengguna.id == user_id,
+                Pengguna.deleted_at.is_(None),
+            )
+        )
+        return (await session.execute(stmt)).scalar_one_or_none()
+
+    @staticmethod
+    async def count_active_cases_for_pic(
+        session: AsyncSession,
+        pic_user_id: int,
+    ) -> int:
+        stmt = select(func.count(Aspirasi.id)).where(
+            Aspirasi.deleted_at.is_(None),
+            Aspirasi.status_verifikasi == StatusVerifikasi.DITERUSKAN_KASUS,
+            Aspirasi.nomor_kasus.is_not(None),
+            Aspirasi.penanggung_jawab_id == pic_user_id,
+            Aspirasi.status.in_(ACTIVE_CASE_STATUSES),
+        )
+        return int((await session.execute(stmt)).scalar_one() or 0)
