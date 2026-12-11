@@ -1,12 +1,28 @@
-from typing import List, Optional
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.modules.aspirations.models import Aspirasi, Kategori, Lampiran
+from app.modules.aspirations.models import (
+    Aspirasi,
+    Kategori,
+    Lampiran,
+    StatusAspirasi,
+    StatusVerifikasi,
+    SurveiKepuasan,
+)
 from app.modules.master.models import Fakultas, LokasiKejadian, ProgramStudi
 from app.modules.workflow.models import RiwayatStatus
+
+
+def _naive_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
 
 
 class CategoryRepository:
@@ -188,3 +204,195 @@ class AspirationRepository:
             )
         )
         return (await session.execute(stmt)).scalar_one_or_none()
+
+    @staticmethod
+    async def create_survey_record(
+        session: AsyncSession,
+        *,
+        aspirasi_id: int,
+        skor_bintang: int,
+        ulasan: Optional[str],
+    ) -> SurveiKepuasan:
+        """Persist one satisfaction survey row for a completed aspiration."""
+        survey = SurveiKepuasan(
+            aspirasi_id=aspirasi_id,
+            skor_bintang=skor_bintang,
+            ulasan=ulasan,
+        )
+        session.add(survey)
+        await session.flush()
+        await session.refresh(survey)
+        return survey
+
+    @staticmethod
+    async def get_public_statistics(
+        session: AsyncSession,
+        *,
+        period_start_utc: Optional[datetime],
+        period_end_utc: Optional[datetime],
+        trend_start_utc: datetime,
+        trend_end_utc: datetime,
+    ) -> Dict[str, Any]:
+        """Compute strictly aggregate, PII-free public transparency statistics in MySQL 8."""
+        base_conditions: list[Any] = [Aspirasi.deleted_at.is_(None)]
+        start_naive = _naive_utc(period_start_utc)
+        end_naive = _naive_utc(period_end_utc)
+        if start_naive is not None:
+            base_conditions.append(Aspirasi.created_at >= start_naive)
+        if end_naive is not None:
+            base_conditions.append(Aspirasi.created_at <= end_naive)
+
+        # Public status bucket aligned strictly with privacy.map_public_status_and_progress()
+        public_status_expr = case(
+            (
+                or_(
+                    Aspirasi.status == StatusAspirasi.DITOLAK,
+                    Aspirasi.status_verifikasi == StatusVerifikasi.DITOLAK,
+                ),
+                "Ditolak",
+            ),
+            (Aspirasi.status == StatusAspirasi.SELESAI, "Selesai"),
+            (Aspirasi.status == StatusAspirasi.MENUNGGU_TANGGAPAN, "Menunggu Tindak Lanjut"),
+            (
+                or_(
+                    Aspirasi.status_verifikasi == StatusVerifikasi.DITERUSKAN_KASUS,
+                    Aspirasi.status.in_((StatusAspirasi.DITINJAU, StatusAspirasi.DITINDAKLANJUTI)),
+                ),
+                "Dalam Penanganan",
+            ),
+            (Aspirasi.status_verifikasi == StatusVerifikasi.DITERIMA, "Diverifikasi"),
+            else_="Menunggu Verifikasi",
+        ).label("status_publik")
+
+        status_stmt = (
+            select(
+                public_status_expr,
+                func.count(Aspirasi.id).label("total"),
+            )
+            .where(*base_conditions)
+            .group_by(public_status_expr)
+        )
+        status_rows = [dict(r) for r in (await session.execute(status_stmt)).mappings().all()]
+
+        # Average resolution duration in days for Selesai rows only
+        res_stmt = select(
+            func.avg(
+                func.timestampdiff(text("SECOND"), Aspirasi.created_at, Aspirasi.selesai_pada) / 86400.0
+            ).label("avg_days")
+        ).where(
+            *base_conditions,
+            Aspirasi.status == StatusAspirasi.SELESAI,
+            Aspirasi.selesai_pada.is_not(None),
+        )
+        avg_days_raw = (await session.execute(res_stmt)).scalar_one_or_none()
+        avg_days = round(float(avg_days_raw), 2) if avg_days_raw is not None else None
+
+        # Satisfaction survey aggregate joined strictly on active period aspirations
+        survey_stmt = (
+            select(
+                func.count(SurveiKepuasan.id).label("cnt"),
+                func.avg(SurveiKepuasan.skor_bintang).label("avg_score"),
+            )
+            .join(Aspirasi, SurveiKepuasan.aspirasi_id == Aspirasi.id)
+            .where(
+                SurveiKepuasan.deleted_at.is_(None),
+                *base_conditions,
+            )
+        )
+        survey_row = (await session.execute(survey_stmt)).mappings().one()
+        survey_count = int(survey_row["cnt"] or 0)
+        survey_avg = (
+            round(float(survey_row["avg_score"]), 2)
+            if (survey_count > 0 and survey_row["avg_score"] is not None)
+            else None
+        )
+
+        # Category distribution
+        cat_name_expr = func.coalesce(Kategori.nama, "Belum Dikategorikan").label("kategori_nama")
+        cat_stmt = (
+            select(
+                Aspirasi.kategori_id.label("kategori_id"),
+                cat_name_expr,
+                func.count(Aspirasi.id).label("total"),
+                func.coalesce(
+                    func.sum(case((Aspirasi.status == StatusAspirasi.SELESAI, 1), else_=0)),
+                    0,
+                ).label("selesai"),
+            )
+            .select_from(Aspirasi)
+            .outerjoin(Kategori, Aspirasi.kategori_id == Kategori.id)
+            .where(*base_conditions)
+            .group_by(Aspirasi.kategori_id, cat_name_expr)
+            .order_by(func.count(Aspirasi.id).desc(), cat_name_expr.asc())
+        )
+        cat_rows = [dict(r) for r in (await session.execute(cat_stmt)).mappings().all()]
+
+        # Location distribution: ONLY registered building name or generic bucket (NEVER raw lokasi_lainnya text)
+        loc_label_expr = case(
+            (
+                Aspirasi.lokasi_id.is_not(None),
+                func.coalesce(LokasiKejadian.nama_gedung, "Lokasi Terdaftar"),
+            ),
+            (Aspirasi.lokasi_lainnya.is_not(None), "Lokasi Lainnya"),
+            else_="Tidak Mencantumkan Lokasi",
+        ).label("lokasi_label")
+        loc_stmt = (
+            select(
+                loc_label_expr,
+                func.count(Aspirasi.id).label("total"),
+            )
+            .select_from(Aspirasi)
+            .outerjoin(LokasiKejadian, Aspirasi.lokasi_id == LokasiKejadian.id)
+            .where(*base_conditions)
+            .group_by(loc_label_expr)
+            .order_by(func.count(Aspirasi.id).desc(), loc_label_expr.asc())
+        )
+        loc_rows = [dict(r) for r in (await session.execute(loc_stmt)).mappings().all()]
+
+        # Monthly trends in UTC
+        t_start = _naive_utc(trend_start_utc)
+        t_end = _naive_utc(trend_end_utc)
+        ym_in = func.date_format(Aspirasi.created_at, "%Y-%m")
+        inflow_stmt = (
+            select(ym_in.label("ym"), func.count(Aspirasi.id).label("cnt"))
+            .where(
+                Aspirasi.deleted_at.is_(None),
+                Aspirasi.created_at >= t_start,
+                Aspirasi.created_at <= t_end,
+            )
+            .group_by(ym_in)
+        )
+        inflow_map = {
+            str(r["ym"]): int(r["cnt"] or 0)
+            for r in (await session.execute(inflow_stmt)).mappings().all()
+            if r["ym"] is not None
+        }
+
+        ym_done = func.date_format(Aspirasi.selesai_pada, "%Y-%m")
+        done_stmt = (
+            select(ym_done.label("ym"), func.count(Aspirasi.id).label("cnt"))
+            .where(
+                Aspirasi.deleted_at.is_(None),
+                Aspirasi.status == StatusAspirasi.SELESAI,
+                Aspirasi.selesai_pada.is_not(None),
+                Aspirasi.selesai_pada >= t_start,
+                Aspirasi.selesai_pada <= t_end,
+            )
+            .group_by(ym_done)
+        )
+        done_map = {
+            str(r["ym"]): int(r["cnt"] or 0)
+            for r in (await session.execute(done_stmt)).mappings().all()
+            if r["ym"] is not None
+        }
+
+        return {
+            "status_rows": status_rows,
+            "avg_days": avg_days,
+            "survey_count": survey_count,
+            "survey_avg": survey_avg,
+            "category_rows": cat_rows,
+            "location_rows": loc_rows,
+            "inflow_map": inflow_map,
+            "done_map": done_map,
+        }

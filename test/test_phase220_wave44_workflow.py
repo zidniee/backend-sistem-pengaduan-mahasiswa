@@ -389,7 +389,11 @@ def test_wave44_authorization_matrix_and_isolation(
             )
             r_cases = member_client.get("/api/v1/dashboard/cases")
             assert r_cases.status_code == 200
-            assert r_cases.json()["items"] == []
+            assert r_cases.json()["data"] == []
+            assert r_cases.json()["meta"]["total_items"] == 0
+            assert r_cases.json()["meta"]["total_pages"] == 0
+            assert r_cases.json()["meta"]["has_next"] is False
+            assert r_cases.json()["meta"]["has_prev"] is False
 
         # 4. koordinator -> CSRF required on mutation & granular permission revocation respected
         _reset_limiter()
@@ -521,7 +525,7 @@ def test_wave44_intake_verification_lifecycle_and_invalid_transitions(
             assert len(acc_body["riwayat_status"]) == 4  # initial + request_info + reopen + accept
 
             # Published aspiration now visible in public feed GET /api/v1/public/aspirations
-            pub_feed = client.get("/api/v1/public/aspirations").json()["items"]
+            pub_feed = client.get("/api/v1/public/aspirations").json()["data"]
             assert any(item["kode_pelacakan"] == "ASP-UMS-2026-W44VER01" for item in pub_feed)
 
             # 2. Reject requires alasan_penolakan >= 10 chars & blocks is_publik=True
@@ -773,7 +777,7 @@ def test_wave44_case_handling_bola_pic_ownership_and_resolve_least_privilege(
             # 1. List cases returns ONLY Case A
             r_list = a1_client.get("/api/v1/dashboard/cases")
             assert r_list.status_code == 200
-            assert [item["id"] for item in r_list.json()["items"]] == [case_a_id]
+            assert [item["id"] for item in r_list.json()["data"]] == [case_a_id]
 
             # 2. Attempting to query another PIC or unassigned -> 403 FORBIDDEN_CASE_OWNER
             assert (
@@ -1104,19 +1108,19 @@ def test_wave44_privacy_anonymous_contact_and_search_oracle_protection(
                 koor_client.get(
                     "/api/v1/dashboard/aspirations",
                     params={"search": "l200999888"},
-                ).json()["items"]
+                ).json()["data"]
                 == []
             )
             assert (
                 koor_client.get(
                     "/api/v1/dashboard/cases",
                     params={"search": "l200999888"},
-                ).json()["items"]
+                ).json()["data"]
                 == []
             )
 
             # 2. List projection hides identity & voluntary contact on anonymous rows
-            list_items = koor_client.get("/api/v1/dashboard/aspirations").json()["items"]
+            list_items = koor_client.get("/api/v1/dashboard/aspirations").json()["data"]
             assert len(list_items) == 1
             assert list_items[0]["pelapor"] == {
                 "is_anonymous": True,

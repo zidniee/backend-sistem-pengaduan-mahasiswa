@@ -186,6 +186,12 @@ class Settings(BaseSettings):
     MAX_UPLOAD_SIZE_MB: int = 5
     ALLOWED_EXTENSIONS: Union[List[str], str] = ["jpg", "jpeg", "png", "webp", "pdf"]
 
+    # Reporting & Export Limits and Private Storage Retention
+    REPORT_EXPORT_TTL_HOURS: int = 24
+    REPORT_MAX_ROWS_TABULAR: int = 5000
+    REPORT_MAX_ROWS_PDF: int = 1000
+    REPORT_FETCH_BATCH_SIZE: int = 500
+
     @field_validator("ALLOWED_EXTENSIONS", mode="before")
     @classmethod
     def parse_allowed_extensions(cls, v: Union[List[str], str]) -> List[str]:

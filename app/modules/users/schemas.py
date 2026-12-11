@@ -140,7 +140,7 @@ class ManagedUserResponse(BaseModel):
 class UserListResponse(BaseModel):
     """Paginated user management listing response."""
 
-    items: List[ManagedUserResponse]
+    data: List[ManagedUserResponse]
     meta: PaginationMeta
 
 

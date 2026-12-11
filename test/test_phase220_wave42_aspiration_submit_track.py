@@ -45,6 +45,7 @@ from app.models import (
     RiwayatStatus,
     StatusAspirasi,
     StatusVerifikasi,
+    SurveiKepuasan,
 )
 from app.modules.aspirations.privacy import AspirationPrivacyPolicy
 from app.modules.aspirations.schemas import PublicAspirationCreateRequest
@@ -105,6 +106,7 @@ def _csrf_headers(csrf_token: str) -> dict[str, str]:
 def _cleanup_aspirations_and_masters(isolated_test_db: TestDatabaseContext) -> None:
     async def _op(session: AsyncSession) -> None:
         async with session.begin():
+            await session.execute(delete(SurveiKepuasan))
             await session.execute(delete(Lampiran))
             await session.execute(delete(RiwayatStatus))
             await session.execute(delete(Aspirasi))
@@ -257,7 +259,7 @@ def test_wave42_submit_model1b_anonymous_with_login(
             # Permanent account history shows the user's own anonymous submission
             my_list = client.get("/api/v1/my/aspirations")
             assert my_list.status_code == 200
-            items = my_list.json()["items"]
+            items = my_list.json()["data"]
             assert len(items) == 1
             assert items[0]["kode_pelacakan"] == body["kode_pelacakan"]
             assert items[0]["is_anonymous"] is True
@@ -744,7 +746,15 @@ def test_wave42_tracking_valid_invalid_expired_and_public_feed_isolation(
             # Newly created aspiration has is_publik=False -> MUST NOT appear on GET /public/aspirations
             feed_hidden = client.get("/api/v1/public/aspirations")
             assert feed_hidden.status_code == 200
-            assert feed_hidden.json()["items"] == []
+            assert feed_hidden.json()["data"] == []
+            assert feed_hidden.json()["meta"] == {
+                "page": 1,
+                "limit": 10,
+                "total_items": 0,
+                "total_pages": 0,
+                "has_next": False,
+                "has_prev": False,
+            }
 
             # Scenario 8: Valid ticket + valid access code -> 200 OK without PII/secrets/internal notes
             track_ok = client.post(
@@ -803,7 +813,7 @@ def test_wave42_tracking_valid_invalid_expired_and_public_feed_isolation(
             feed_visible = client.get("/api/v1/public/aspirations")
             assert feed_visible.status_code == 200
             feed_body = feed_visible.json()
-            assert len(feed_body["items"]) == 1
+            assert len(feed_body["data"]) == 1
             feed_str = json.dumps(feed_body)
             assert ticket in feed_str
             for forbidden in (raw_code, "Siti Rahma", "L200230444", "081234567444", "INTERNAL_ONLY"):
@@ -1196,4 +1206,397 @@ def test_wave42_logs_never_expose_sensitive_aspiration_data(
             assert forbidden not in captured_logs, f"Sensitive value leaked into logs: {forbidden!r}"
     finally:
         setup_logging()
+        _cleanup_aspirations_and_masters(isolated_test_db)
+
+
+# ===========================================================================
+# Scenario 15: Post-Selesai Satisfaction Survey Submission (Owner Session & 2FA)
+# ===========================================================================
+
+
+def test_wave42_public_survey_submission_session_and_2fa_lifecycle(
+    isolated_test_db: TestDatabaseContext,
+) -> None:
+    """Scenario 15: Verify owner-session & 2FA access-code survey guards, 30d window, and 1x uniqueness."""
+    _reset_limiter()
+    _cleanup_aspirations_and_masters(isolated_test_db)
+    app = _build_test_app(isolated_test_db)
+
+    try:
+        with TestClient(app) as client:
+            # 1. Submit non-login anonymous aspiration -> receives ticket & kode_akses
+            r_anon = client.post(
+                "/api/v1/public/aspirations",
+                json={
+                    "judul": "Lampu koridor gedung uji belum menyala pada malam hari",
+                    "isi": "Beberapa titik lampu koridor mati sejak pekan lalu sehingga gelap saat mahasiswa pulang.",
+                    "is_anonymous": True,
+                    "captcha_token": "valid-token",
+                },
+            )
+            assert r_anon.status_code == 201, r_anon.text
+            ticket_2fa = r_anon.json()["kode_pelacakan"]
+            code_2fa = r_anon.json()["kode_akses"]
+
+            # Submit expired-to-be non-login aspiration
+            r_exp = client.post(
+                "/api/v1/public/aspirations",
+                json={
+                    "judul": "Uji kedaluwarsa kode akses survei lebih dari 30 hari",
+                    "isi": "Pengaduan simulasi untuk memverifikasi blokir survei saat kode akses sudah lewat masa aktif.",
+                    "is_anonymous": True,
+                    "captcha_token": "valid-token",
+                },
+            )
+            assert r_exp.status_code == 201, r_exp.text
+            ticket_exp = r_exp.json()["kode_pelacakan"]
+            code_exp = r_exp.json()["kode_akses"]
+
+            # Login student and submit Model 1b (anonymous WITH login)
+            student_csrf = _login_client(
+                client,
+                settings.SEED_STUDENT_EMAIL,
+                settings.SEED_STUDENT_PASSWORD,
+            )
+            r_login_asp = client.post(
+                "/api/v1/public/aspirations",
+                headers=_csrf_headers(student_csrf),
+                json={
+                    "judul": "Aspirasi anonim dengan sesi login untuk uji survei akun",
+                    "isi": "Mahasiswa mengirim laporan anonim dalam keadaan login dan mengisi survei via riwayat akun.",
+                    "is_anonymous": True,
+                    "captcha_token": "valid-token",
+                },
+            )
+            assert r_login_asp.status_code == 201, r_login_asp.text
+            login_asp_id = r_login_asp.json()["id"]
+            login_ticket = r_login_asp.json()["kode_pelacakan"]
+
+            # Before Selesai -> 409 SURVEY_NOT_ELIGIBLE (owner session & 2FA)
+            r_not_done_session = client.post(
+                f"/api/v1/public/aspirations/{login_ticket}/survey",
+                headers=_csrf_headers(student_csrf),
+                json={"skor_bintang": 5, "ulasan": "Belum selesai"},
+            )
+            assert r_not_done_session.status_code == 409
+            assert r_not_done_session.json()["code"] == "SURVEY_NOT_ELIGIBLE"
+
+            # Mark 2FA ticket as Selesai (within 30 days), expired ticket >31 days, login ticket as Selesai
+            async def _mark_selesai(session: AsyncSession) -> None:
+                now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+                async with session.begin():
+                    for t_code, selesai_dt in (
+                        (ticket_2fa, now_naive - timedelta(days=2)),
+                        (login_ticket, now_naive - timedelta(days=1)),
+                        (ticket_exp, now_naive - timedelta(days=settings.ACCESS_CODE_GRACE_DAYS + 2)),
+                    ):
+                        row = (
+                            await session.execute(
+                                select(Aspirasi).where(Aspirasi.kode_pelacakan == t_code)
+                            )
+                        ).scalar_one()
+                        row.status_verifikasi = StatusVerifikasi.DITERIMA
+                        row.status = StatusAspirasi.SELESAI
+                        row.selesai_pada = selesai_dt
+                        row.kode_akses_expires_at = (
+                            selesai_dt + timedelta(days=settings.ACCESS_CODE_GRACE_DAYS)
+                            if row.kode_akses_hash is not None
+                            else None
+                        )
+
+            isolated_test_db.run_sync(_mark_selesai)
+
+            # Owner session without CSRF header -> 403 CSRF_VALIDATION_FAILED
+            r_no_csrf = client.post(
+                f"/api/v1/public/aspirations/{login_ticket}/survey",
+                json={"skor_bintang": 5},
+            )
+            assert r_no_csrf.status_code == 403
+            assert r_no_csrf.json()["code"] == "CSRF_VALIDATION_FAILED"
+
+            # Logged in non-owner student cannot submit without kode_akses -> 403 FORBIDDEN_ACCESS
+            member_csrf = _login_client(
+                client,
+                settings.SEED_MEMBER_EMAIL,
+                settings.SEED_MEMBER_PASSWORD,
+            )
+            r_wrong_owner = client.post(
+                f"/api/v1/public/aspirations/{login_ticket}/survey",
+                headers=_csrf_headers(member_csrf),
+                json={"skor_bintang": 4},
+            )
+            assert r_wrong_owner.status_code == 403
+            assert r_wrong_owner.json()["code"] == "FORBIDDEN_ACCESS"
+
+            # Logged in user querying nonexistent ticket without kode_akses -> 404 ASPIRATION_NOT_FOUND
+            r_missing = client.post(
+                "/api/v1/public/aspirations/ASP-TIDAK-ADA-9999/survey",
+                headers=_csrf_headers(member_csrf),
+                json={"skor_bintang": 4},
+            )
+            assert r_missing.status_code == 404
+            assert r_missing.json()["code"] == "ASPIRATION_NOT_FOUND"
+
+            # Owner session submits survey WITHOUT kode_akses -> 201 Created
+            student_csrf = _login_client(
+                client,
+                settings.SEED_STUDENT_EMAIL,
+                settings.SEED_STUDENT_PASSWORD,
+            )
+            r_owner_ok = client.post(
+                f"/api/v1/public/aspirations/{login_ticket}/survey",
+                headers=_csrf_headers(student_csrf),
+                json={"skor_bintang": 5, "ulasan": "Penanganan sangat responsif dan tuntas."},
+            )
+            assert r_owner_ok.status_code == 201, r_owner_ok.text
+            assert r_owner_ok.json()["survey_submitted"] is True
+            assert r_owner_ok.json()["skor_bintang"] == 5
+
+            # Owner detail endpoint now reflects survey_submitted=True & can_submit_survey=False
+            r_my = client.get(f"/api/v1/my/aspirations/{login_asp_id}")
+            assert r_my.status_code == 200
+            assert r_my.json()["survey_submitted"] is True
+            assert r_my.json()["can_submit_survey"] is False
+
+            # Duplicate owner survey -> 409 SURVEY_ALREADY_SUBMITTED
+            r_owner_dup = client.post(
+                f"/api/v1/public/aspirations/{login_ticket}/survey",
+                headers=_csrf_headers(student_csrf),
+                json={"skor_bintang": 4},
+            )
+            assert r_owner_dup.status_code == 409
+            assert r_owner_dup.json()["code"] == "SURVEY_ALREADY_SUBMITTED"
+
+            # Clear cookies -> unauthenticated guest tests
+            client.cookies.clear()
+
+            # Unauthenticated without kode_akses -> 401 SURVEY_AUTH_REQUIRED
+            r_unauth = client.post(
+                f"/api/v1/public/aspirations/{ticket_2fa}/survey",
+                json={"skor_bintang": 5},
+            )
+            assert r_unauth.status_code == 401
+            assert r_unauth.json()["code"] == "SURVEY_AUTH_REQUIRED"
+
+            # Expired >30d 2FA -> 410 ACCESS_CODE_EXPIRED
+            r_expired = client.post(
+                f"/api/v1/public/aspirations/{ticket_exp}/survey",
+                json={"skor_bintang": 3, "kode_akses": code_exp},
+            )
+            assert r_expired.status_code == 410
+            assert r_expired.json()["code"] == "ACCESS_CODE_EXPIRED"
+
+            # Wrong kode_akses -> 401 ACCESS_CODE_INVALID (plus per-ticket brute force 429)
+            r_bad_code = client.post(
+                f"/api/v1/public/aspirations/{ticket_2fa}/survey",
+                json={"skor_bintang": 5, "kode_akses": "SALAH-KODE-999"},
+            )
+            assert r_bad_code.status_code == 401
+            assert r_bad_code.json()["code"] == "ACCESS_CODE_INVALID"
+
+            # Valid 2FA submission -> 201 Created
+            r_2fa_ok = client.post(
+                f"/api/v1/public/aspirations/{ticket_2fa}/survey",
+                json={"skor_bintang": 4, "ulasan": "Lampu sudah menyala kembali.", "kode_akses": code_2fa},
+            )
+            assert r_2fa_ok.status_code == 201, r_2fa_ok.text
+            assert r_2fa_ok.json()["kode_pelacakan"] == ticket_2fa
+            assert r_2fa_ok.json()["skor_bintang"] == 4
+
+            # Subsequent track confirms survey_submitted=True & can_submit_survey=False
+            r_track = client.post(
+                "/api/v1/public/aspirations/track",
+                json={"kode_pelacakan": ticket_2fa, "kode_akses": code_2fa},
+            )
+            assert r_track.status_code == 200
+            assert r_track.json()["survey_submitted"] is True
+            assert r_track.json()["can_submit_survey"] is False
+
+            # Duplicate 2FA submission -> 409 SURVEY_ALREADY_SUBMITTED
+            r_2fa_dup = client.post(
+                f"/api/v1/public/aspirations/{ticket_2fa}/survey",
+                json={"skor_bintang": 5, "kode_akses": code_2fa},
+            )
+            assert r_2fa_dup.status_code == 409
+            assert r_2fa_dup.json()["code"] == "SURVEY_ALREADY_SUBMITTED"
+    finally:
+        _cleanup_aspirations_and_masters(isolated_test_db)
+
+
+# ===========================================================================
+# Scenario 16: Public Transparency Aggregate Statistics (UTC Period & Zero PII)
+# ===========================================================================
+
+
+def test_wave42_public_statistics_aggregates_period_utc_and_zero_pii(
+    isolated_test_db: TestDatabaseContext,
+) -> None:
+    """Scenario 16: Verify /api/v1/public/aspirations/statistics period validation, aggregates, and PII safety."""
+    _reset_limiter()
+    _cleanup_aspirations_and_masters(isolated_test_db)
+    app = _build_test_app(isolated_test_db)
+
+    secret_custom_loc = "Ruang Lab Khusus Pelapor Rahasia Lt 4"
+    secret_reporter_name = "Mahasiswa Statistik Rahasia"
+    secret_reporter_email = "l200240777@student.ums.ac.id"
+    secret_reporter_wa = "081377776666"
+    secret_title = "Judul Aspirasi Rahasia Untuk Uji Agregat Statistik Publik"
+
+    try:
+        with TestClient(app) as client:
+            # 1. Empty state returns clean zeroes and "Belum Tersedia" survey status
+            r_empty = client.get("/api/v1/public/aspirations/statistics")
+            assert r_empty.status_code == 200, r_empty.text
+            empty_body = r_empty.json()
+            assert empty_body["period"] == "all"
+            assert empty_body["summary"]["total_aspirasi"] == 0
+            assert empty_body["summary"]["survei_total_responden"] == 0
+            assert empty_body["summary"]["survei_rata_rata_bintang"] is None
+            assert empty_body["summary"]["survei_status"] == "Belum Tersedia"
+            assert empty_body["summary"]["rata_rata_penyelesaian_hari"] is None
+            assert len(empty_body["monthly_trends"]) == 6
+
+            # 2. Seed diverse non-PII and PII aspirations + 1 registered location + 1 completed survey
+            async def _seed_stats_rows(session: AsyncSession) -> tuple[str, str]:
+                now_utc = datetime.now(timezone.utc)
+                ym_now = f"{now_utc.year:04d}-{now_utc.month:02d}"
+                year_now = f"{now_utc.year:04d}"
+                created_naive = now_utc.replace(tzinfo=None) - timedelta(days=4)
+                selesai_naive = now_utc.replace(tzinfo=None)
+
+                async with session.begin():
+                    lok = LokasiKejadian(nama_gedung="Gedung Statistik (Uji)", lantai="Lantai 1")
+                    session.add(lok)
+                    await session.flush()
+
+                    # A: Selesai + registered location + survey 5
+                    a1 = Aspirasi(
+                        kode_pelacakan="ASP-STAT-0001",
+                        kode_akses_hash=hash_access_code("STAT-CODE-0001"),
+                        mode_identitas=ModeIdentitas.ANONIM,
+                        lokasi_id=lok.id,
+                        judul=secret_title,
+                        isi="Uraian fasilitas terdaftar yang sudah diselesaikan dengan baik.",
+                        status_verifikasi=StatusVerifikasi.DITERIMA,
+                        status=StatusAspirasi.SELESAI,
+                        selesai_pada=selesai_naive,
+                        created_at=created_naive,
+                        updated_at=selesai_naive,
+                    )
+                    # B: Dalam Penanganan + raw lokasi_lainnya + full PII (MUST NOT leak!)
+                    a2 = Aspirasi(
+                        kode_pelacakan="ASP-STAT-0002",
+                        kode_akses_hash=hash_access_code("STAT-CODE-0002"),
+                        mode_identitas=ModeIdentitas.TERIDENTIFIKASI,
+                        nama_pelapor=secret_reporter_name,
+                        nim_pelapor="L200240777",
+                        email_pelapor=secret_reporter_email,
+                        whatsapp_pelapor=secret_reporter_wa,
+                        lokasi_lainnya=secret_custom_loc,
+                        judul="Keluhan proses administrasi akademik fakultas",
+                        isi="Mohon percepatan layanan surat keterangan aktif mahasiswa semester ini.",
+                        status_verifikasi=StatusVerifikasi.DITERUSKAN_KASUS,
+                        status=StatusAspirasi.DITINDAKLANJUTI,
+                        created_at=selesai_naive,
+                        updated_at=selesai_naive,
+                    )
+                    # C: Menunggu Verifikasi + no location
+                    a3 = Aspirasi(
+                        kode_pelacakan="ASP-STAT-0003",
+                        kode_akses_hash=hash_access_code("STAT-CODE-0003"),
+                        mode_identitas=ModeIdentitas.ANONIM,
+                        judul="Usulan penambahan jam buka perpustakaan saat pekan ujian",
+                        isi="Mohon dipertimbangkan perpanjangan layanan baca malam di perpustakaan.",
+                        status_verifikasi=StatusVerifikasi.MENUNGGU_VERIFIKASI,
+                        status=StatusAspirasi.DITERIMA,
+                        created_at=selesai_naive,
+                        updated_at=selesai_naive,
+                    )
+                    # D: Ditolak
+                    a4 = Aspirasi(
+                        kode_pelacakan="ASP-STAT-0004",
+                        kode_akses_hash=hash_access_code("STAT-CODE-0004"),
+                        mode_identitas=ModeIdentitas.ANONIM,
+                        judul="Aspirasi tidak memenuhi kelengkapan informasi verifikasi",
+                        isi="Laporan pengujian status ditolak pada agregat statistik publik.",
+                        status_verifikasi=StatusVerifikasi.DITOLAK,
+                        status=StatusAspirasi.DITOLAK,
+                        created_at=selesai_naive,
+                        updated_at=selesai_naive,
+                    )
+                    session.add_all([a1, a2, a3, a4])
+                    await session.flush()
+
+                    session.add(
+                        SurveiKepuasan(
+                            aspirasi_id=a1.id,
+                            skor_bintang=5,
+                            ulasan="Ulasan survei tidak boleh muncul di statistik publik.",
+                        )
+                    )
+                return year_now, ym_now
+
+            year_now, ym_now = isolated_test_db.run_sync(_seed_stats_rows)
+
+            r_stats = client.get("/api/v1/public/aspirations/statistics")
+            assert r_stats.status_code == 200, r_stats.text
+            stats = r_stats.json()
+            assert stats["period"] == "all"
+            assert stats["summary"]["total_aspirasi"] == 4
+            assert stats["summary"]["selesai"] == 1
+            assert stats["summary"]["sedang_diproses"] == 1
+            assert stats["summary"]["menunggu_verifikasi"] == 1
+            assert stats["summary"]["ditolak"] == 1
+            assert stats["summary"]["tingkat_penyelesaian_persen"] == 25.0
+            assert stats["summary"]["rata_rata_penyelesaian_hari"] is not None
+            assert stats["summary"]["rata_rata_penyelesaian_hari"] >= 3.5
+            assert stats["summary"]["survei_total_responden"] == 1
+            assert stats["summary"]["survei_rata_rata_bintang"] == 5.0
+            assert stats["summary"]["survei_status"] == "Tersedia"
+
+            loc_labels = {item["lokasi_label"]: item["total"] for item in stats["by_location"]}
+            assert loc_labels == {
+                "Gedung Statistik (Uji)": 1,
+                "Lokasi Lainnya": 1,
+                "Tidak Mencantumkan Lokasi": 2,
+            }
+
+            dumped = json.dumps(stats)
+            for forbidden in (
+                secret_custom_loc,
+                secret_reporter_name,
+                secret_reporter_email,
+                secret_reporter_wa,
+                secret_title,
+                "L200240777",
+                "Ulasan survei tidak boleh muncul",
+                "ASP-STAT-",
+            ):
+                assert forbidden not in dumped
+
+            # 3. Period YYYY and YYYY-MM filtering in UTC
+            r_year = client.get("/api/v1/public/aspirations/statistics", params={"period": year_now})
+            assert r_year.status_code == 200
+            assert r_year.json()["period"] == year_now
+            assert r_year.json()["summary"]["total_aspirasi"] == 4
+            assert len(r_year.json()["monthly_trends"]) == 12
+
+            r_ym = client.get("/api/v1/public/aspirations/statistics", params={"period": ym_now})
+            assert r_ym.status_code == 200
+            assert r_ym.json()["period"] == ym_now
+            assert len(r_ym.json()["monthly_trends"]) == 1
+
+            r_past_year = client.get("/api/v1/public/aspirations/statistics", params={"period": "2021"})
+            assert r_past_year.status_code == 200
+            assert r_past_year.json()["summary"]["total_aspirasi"] == 0
+
+            # 4. Strict period validation -> 400 INVALID_PERIOD
+            for bad_period in ("", "invalid", "2026-13", "2026-1", "1999", "2026/05"):
+                r_bad = client.get(
+                    "/api/v1/public/aspirations/statistics",
+                    params={"period": bad_period},
+                )
+                assert r_bad.status_code == 400, f"Expected 400 for period={bad_period!r}"
+                assert r_bad.json()["code"] == "INVALID_PERIOD"
+    finally:
         _cleanup_aspirations_and_masters(isolated_test_db)

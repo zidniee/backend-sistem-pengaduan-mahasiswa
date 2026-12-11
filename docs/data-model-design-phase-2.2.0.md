@@ -67,7 +67,7 @@ Seluruh 20 tabel menggunakan engine `InnoDB`, charset `utf8mb4`, collation `utf8
 | 16 | `audiensi` | `advocacy` | `id` | 13 | 1 | 0 | 2 | 0 | Ya | Ya | Skema siap (0 baris) |
 | 17 | `audiensi_aspirasi` | `advocacy` | `(audiensi_id, aspirasi_id)` | 3 | 2 | 0 | 0 | 0 | `created_at` | Tidak | Skema siap (0 baris) |
 | 18 | `rekomendasi_isu` | `advocacy` | `id` | 13 | 2 | 1 | 0 | 0 | Ya | Ya | Skema siap (0 baris) |
-| 19 | `riwayat_ekspor` | `advocacy` | `id` | 15 | 1 | 0 | 1 | 0 | `created_at` | Tidak | Skema siap (0 baris) |
+| 19 | `riwayat_ekspor` | `advocacy` *(dipakai `reports`)* | `id` | 17 | 1 | 0 | 3 | 0 | `created_at` | Tidak | Aktif (`Storage Key` & `expires_at` via `1a2b3c4d5e08`) |
 | 20 | `agenda_parlemen` | `advocacy` | `id` | 11 | 0 | 0 | 1 | 0 | Ya | Ya | Skema siap (0 baris) |
 
 ### 2.3 Rincian Audit 9 Tabel Prioritas & Relasi RBAC `[Implemented]`

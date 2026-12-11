@@ -17,7 +17,7 @@ from app.core.exceptions import (
     ValidationException,
 )
 from app.core.logging import get_logger
-from app.core.response import PaginationMeta
+from app.core.response import PaginationMeta, build_pagination_meta
 from app.modules.aspirations.models import (
     Aspirasi,
     ModeIdentitas,
@@ -105,15 +105,7 @@ class WorkflowService:
 
     @staticmethod
     def _build_pagination_meta(page: int, limit: int, total_items: int) -> PaginationMeta:
-        total_pages = math.ceil(total_items / limit) if total_items > 0 else 1
-        return PaginationMeta(
-            page=page,
-            limit=limit,
-            total_items=total_items,
-            total_pages=total_pages,
-            has_next=page < total_pages,
-            has_prev=page > 1,
-        )
+        return build_pagination_meta(page, limit, total_items)
 
     @staticmethod
     def _parse_sort_params(sort_by: str, sort_order: str) -> tuple[str, str]:
@@ -575,7 +567,7 @@ class WorkflowService:
             sort_order=resolved_sort_order,
         )
         return DashboardAspirationListResponse(
-            items=[cls._serialize_list_item(r) for r in rows],
+            data=[cls._serialize_list_item(r) for r in rows],
             meta=cls._build_pagination_meta(page, limit, total),
         )
 
@@ -1193,7 +1185,7 @@ class WorkflowService:
             sort_order=resolved_sort_order,
         )
         return DashboardAspirationListResponse(
-            items=[cls._serialize_list_item(r) for r in rows],
+            data=[cls._serialize_list_item(r) for r in rows],
             meta=cls._build_pagination_meta(page, limit, total),
         )
 

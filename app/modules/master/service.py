@@ -12,7 +12,7 @@ from app.core.exceptions import (
     ValidationException,
 )
 from app.core.logging import get_logger
-from app.core.response import PaginationMeta
+from app.core.response import PaginationMeta, build_pagination_meta
 from app.modules.aspirations.models import Kategori
 from app.modules.master.models import Fakultas, LokasiKejadian, ProgramStudi
 from app.modules.master.repository import MasterDataRepository
@@ -106,15 +106,7 @@ class MasterDataService:
 
     @staticmethod
     def _build_pagination_meta(page: int, limit: int, total_items: int) -> PaginationMeta:
-        total_pages = math.ceil(total_items / limit) if total_items > 0 else 1
-        return PaginationMeta(
-            page=page,
-            limit=limit,
-            total_items=total_items,
-            total_pages=total_pages,
-            has_next=page < total_pages,
-            has_prev=page > 1,
-        )
+        return build_pagination_meta(page, limit, total_items)
 
     @staticmethod
     def _serialize_faculty(row: Fakultas) -> AdminFacultyResponse:
@@ -267,7 +259,7 @@ class MasterDataService:
             sort_order=resolved_sort_order,
         )
         return AdminFacultyListResponse(
-            items=[cls._serialize_faculty(row) for row in rows],
+            data=[cls._serialize_faculty(row) for row in rows],
             meta=cls._build_pagination_meta(page, limit, total),
         )
 
@@ -474,7 +466,7 @@ class MasterDataService:
             sort_order=resolved_sort_order,
         )
         return AdminStudyProgramListResponse(
-            items=[cls._serialize_study_program(row) for row in rows],
+            data=[cls._serialize_study_program(row) for row in rows],
             meta=cls._build_pagination_meta(page, limit, total),
         )
 
@@ -772,7 +764,7 @@ class MasterDataService:
             sort_order=resolved_sort_order,
         )
         return AdminLocationListResponse(
-            items=[cls._serialize_location(row) for row in rows],
+            data=[cls._serialize_location(row) for row in rows],
             meta=cls._build_pagination_meta(page, limit, total),
         )
 
@@ -974,7 +966,7 @@ class MasterDataService:
             sort_order=resolved_sort_order,
         )
         return AdminCategoryListResponse(
-            items=[cls._serialize_category(row) for row in rows],
+            data=[cls._serialize_category(row) for row in rows],
             meta=cls._build_pagination_meta(page, limit, total),
         )
 

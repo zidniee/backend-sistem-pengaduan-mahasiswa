@@ -18,6 +18,9 @@ from app.modules.aspirations.schemas import (
     PublicAspirationCreateRequest,
     PublicAspirationCreateResponse,
     PublicFeedListResponse,
+    PublicStatisticsResponse,
+    PublicSurveyCreateRequest,
+    PublicSurveyResponse,
     PublicTrackRequest,
     PublicTrackResponse,
     TargetUnitListResponse,
@@ -241,6 +244,75 @@ async def track_public_aspiration(
 ) -> PublicTrackResponse:
     """Track a non-login aspiration using 2-factor ticket code and secret access code."""
     return await AspirationService.track_by_ticket_and_code(db, payload)
+
+
+@public_router.get(
+    "/statistics",
+    response_model=PublicStatisticsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Ambil statistik agregat transparansi publik aspirasi",
+    description=(
+        "Mengembalikan ringkasan KPI, distribusi kategori/status/gedung, tren bulanan UTC, serta "
+        "agregat survei kepuasan tanpa PII, kontak, teks mentah `lokasi_lainnya`, ataupun informasi rahasia."
+    ),
+    responses={
+        status.HTTP_400_BAD_REQUEST: {"model": ApiErrorResponse},
+        status.HTTP_429_TOO_MANY_REQUESTS: {"model": ApiErrorResponse},
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ApiErrorResponse},
+        status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ApiErrorResponse},
+    },
+)
+async def get_public_aspiration_statistics(
+    db: DatabaseSession,
+    period: Optional[str] = Query(
+        default="all",
+        description="Filter periode UTC: 'all' (default), 'YYYY', atau 'YYYY-MM'.",
+    ),
+) -> PublicStatisticsResponse:
+    """Return strictly aggregate, PII-free public transparency statistics."""
+    return await AspirationService.get_public_statistics(db, period=period)
+
+
+@public_router.post(
+    "/{ticketCode}/survey",
+    response_model=PublicSurveyResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Kirim survei kepuasan pasca-penyelesaian aspirasi",
+    description=(
+        "Mencatat survei kepuasan bintang 1-5 dan ulasan opsional maksimal 1x setelah aspirasi berstatus `Selesai`. "
+        "Verifikasi kepemilikan dilakukan via sesi akun pelapor atau kombinasi Nomor Tiket + Kode Akses Rahasia "
+        "dalam jendela 30 hari pasca-penyelesaian."
+    ),
+    dependencies=[
+        Depends(rate_limit(lambda: settings.RATE_LIMIT_PUBLIC_TRACK, "public_survey")),
+        Depends(require_csrf),
+    ],
+    responses={
+        status.HTTP_400_BAD_REQUEST: {"model": ApiErrorResponse},
+        status.HTTP_401_UNAUTHORIZED: {"model": ApiErrorResponse},
+        status.HTTP_403_FORBIDDEN: {"model": ApiErrorResponse},
+        status.HTTP_404_NOT_FOUND: {"model": ApiErrorResponse},
+        status.HTTP_409_CONFLICT: {"model": ApiErrorResponse},
+        status.HTTP_410_GONE: {"model": ApiErrorResponse},
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {"model": ApiErrorResponse},
+        status.HTTP_429_TOO_MANY_REQUESTS: {"model": ApiErrorResponse},
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ApiErrorResponse},
+        status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ApiErrorResponse},
+    },
+)
+async def submit_public_aspiration_survey(
+    payload: PublicSurveyCreateRequest,
+    db: DatabaseSession,
+    current_user: OptionalCurrentUser,
+    ticket_code: str = PathParam(..., alias="ticketCode", min_length=4, max_length=30),
+) -> PublicSurveyResponse:
+    """Submit one satisfaction survey for a completed aspiration (owner session or 2FA code)."""
+    return await AspirationService.submit_public_survey(
+        db,
+        ticket_code=ticket_code,
+        payload=payload,
+        current_user=current_user,
+    )
 
 
 @public_router.get(

@@ -125,7 +125,7 @@ class AdminFacultyResponse(BaseModel):
 class AdminFacultyListResponse(BaseModel):
     """Paginated listing response for faculties."""
 
-    items: List[AdminFacultyResponse]
+    data: List[AdminFacultyResponse]
     meta: PaginationMeta
 
 
@@ -220,7 +220,7 @@ class AdminStudyProgramResponse(BaseModel):
 class AdminStudyProgramListResponse(BaseModel):
     """Paginated listing response for study programs."""
 
-    items: List[AdminStudyProgramResponse]
+    data: List[AdminStudyProgramResponse]
     meta: PaginationMeta
 
 
@@ -336,7 +336,7 @@ class AdminLocationResponse(BaseModel):
 class AdminLocationListResponse(BaseModel):
     """Paginated listing response for incident locations."""
 
-    items: List[AdminLocationResponse]
+    data: List[AdminLocationResponse]
     meta: PaginationMeta
 
 
@@ -448,7 +448,7 @@ class AdminCategoryResponse(BaseModel):
 class AdminCategoryListResponse(BaseModel):
     """Paginated listing response for aspiration categories."""
 
-    items: List[AdminCategoryResponse]
+    data: List[AdminCategoryResponse]
     meta: PaginationMeta
 
 

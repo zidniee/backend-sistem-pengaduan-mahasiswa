@@ -5,8 +5,8 @@ Enforces:
   (`aspirasi` + `riwayat_validasi_klasifikasi`).
 - Append-only prediction history so re-classification never overwrites prior predictions.
 - Graceful degradation when artifacts are unavailable or inference fails (zero fabricated fallbacks).
-- O-01 / O-02 boundaries (dynamic master category lookup; `unit_tujuan` disabled while O-02 is OPEN).
-- Zero confidence/probability scores (D-09) and zero logging of raw aspiration text or reporter PII.
+- O-01 / O-02 boundaries (dynamic master category lookup; calibrated target-unit inference when artifact enabled).
+- Optional calibrated probabilities from `CalibratedClassifierCV` without uncalibrated raw `decision_function` confidence scores (D-09), plus zero logging of raw aspiration text or reporter PII.
 """
 
 import re

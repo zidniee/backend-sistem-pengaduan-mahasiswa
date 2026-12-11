@@ -607,7 +607,7 @@ def test_e2e_full_chain_public_submit_to_close_tracking_attachments_and_kpi(
             headers_a2 = _csrf_headers(csrf_a2)
 
             r_a2_list = a2_client.get("/api/v1/dashboard/cases")
-            assert [i["id"] for i in r_a2_list.json()["items"]] == [asp_a_id]
+            assert [i["id"] for i in r_a2_list.json()["data"]] == [asp_a_id]
 
             r_dl_a2 = a2_client.get(f"/api/v1/dashboard/attachments/{att_a_id}/download")
             assert r_dl_a2.status_code == 200
@@ -746,7 +746,7 @@ def test_e2e_full_chain_public_submit_to_close_tracking_attachments_and_kpi(
             # Public feed ONLY includes is_publik=True (Asp A), NEVER Asp B (is_publik=False)
             r_feed = pub_client.get("/api/v1/public/aspirations")
             assert r_feed.status_code == 200
-            feed_tickets = {i["kode_pelacakan"] for i in r_feed.json()["items"]}
+            feed_tickets = {i["kode_pelacakan"] for i in r_feed.json()["data"]}
             assert ticket_a in feed_tickets
             assert body_b["kode_pelacakan"] not in feed_tickets
             assert "CATATAN_INTERNAL_RAHASIA_E2E_SWITCH_MAC" not in r_feed.text
@@ -795,7 +795,7 @@ def test_e2e_full_chain_public_submit_to_close_tracking_attachments_and_kpi(
         with TestClient(app) as student1_client:
             _login_and_csrf(student1_client, settings.SEED_STUDENT_EMAIL, settings.SEED_STUDENT_PASSWORD)
             r_my_list = student1_client.get("/api/v1/my/aspirations")
-            assert [i["id"] for i in r_my_list.json()["items"]] == [asp_b_id]
+            assert [i["id"] for i in r_my_list.json()["data"]] == [asp_b_id]
             r_my_det = student1_client.get(f"/api/v1/my/aspirations/{asp_b_id}")
             assert r_my_det.status_code == 200
             assert "prediksi_ml" not in r_my_det.text
@@ -1102,7 +1102,7 @@ def test_e2e_ml_artifact_compatibility_across_stratified_dataset() -> None:
         pipeline = joblib.load(_PIPELINE_FILE)
 
     sklearn_warnings = [w for w in caught if "InconsistentVersionWarning" in type(w.message).__name__]
-    assert len(sklearn_warnings) >= 1
+    assert len(sklearn_warnings) == 0
 
     # 1. Inspect internal architecture
     tfidf = pipeline.named_steps["tfidf"]

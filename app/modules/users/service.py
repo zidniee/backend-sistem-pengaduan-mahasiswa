@@ -11,7 +11,7 @@ from app.core.exceptions import (
     ValidationException,
 )
 from app.core.logging import get_logger
-from app.core.response import PaginationMeta
+from app.core.response import build_pagination_meta
 from app.core.security import hash_password
 from app.modules.auth.repository import SessionRepository
 from app.modules.rbac.constants import PermissionCode
@@ -148,9 +148,20 @@ class UserManagementService:
     @staticmethod
     def _ensure_no_role_escalation(
         actor_ctx: AuthorizationContext,
+        target_role: PeranPengguna,
         target_role_permissions: frozenset[str],
     ) -> None:
-        if not target_role_permissions.issubset(actor_ctx.permissions):
+        is_super_admin_actor = (
+            actor_ctx.role_code == PeranPengguna.SUPER_ADMIN.value
+            and actor_ctx.has_permission(PermissionCode.USER_MANAGE)
+        )
+        if is_super_admin_actor:
+            return
+
+        if (
+            target_role == PeranPengguna.SUPER_ADMIN
+            or not target_role_permissions.issubset(actor_ctx.permissions)
+        ):
             logger.warning(
                 "Privilege escalation attempt blocked (actor_id=%d, actor_role=%s)",
                 actor_ctx.user.id,
@@ -306,17 +317,9 @@ class UserManagementService:
             role=parsed_role,
             status_aktif=parsed_status,
         )
-        total_pages = math.ceil(total_items / limit) if total_items > 0 else 1
         return UserListResponse(
-            items=[cls._serialize_user(user) for user in users],
-            meta=PaginationMeta(
-                page=page,
-                limit=limit,
-                total_items=total_items,
-                total_pages=total_pages,
-                has_next=page < total_pages,
-                has_prev=page > 1,
-            ),
+            data=[cls._serialize_user(user) for user in users],
+            meta=build_pagination_meta(page, limit, total_items),
         )
 
     @classmethod
@@ -337,7 +340,7 @@ class UserManagementService:
         payload: CreateUserRequest,
     ) -> UserMutationResponse:
         target_role, target_perms = await cls._resolve_valid_target_role(session, payload.role)
-        cls._ensure_no_role_escalation(actor_ctx, target_perms)
+        cls._ensure_no_role_escalation(actor_ctx, target_role, target_perms)
         await cls._ensure_unique_identity(
             session,
             email=payload.email,
@@ -437,7 +440,7 @@ class UserManagementService:
     ) -> UserMutationResponse:
         target_user = await cls._require_target_user(session, user_id)
         new_role, new_perms = await cls._resolve_valid_target_role(session, payload.role)
-        cls._ensure_no_role_escalation(actor_ctx, new_perms)
+        cls._ensure_no_role_escalation(actor_ctx, new_role, new_perms)
 
         await cls._ensure_admin_continuity_before_losing_manage(
             session,

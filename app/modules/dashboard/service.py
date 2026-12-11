@@ -1,13 +1,12 @@
 """Business service orchestrating Dashboard Summary & Team aggregations."""
 
-import calendar
 from datetime import date, datetime, timezone
-import re
 from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BadRequestException
+from app.core.period import parse_utc_period
 from app.modules.aspirations.models import StatusAspirasi, UrgensiAspirasi
 from app.modules.dashboard.repository import DashboardRepository
 from app.modules.dashboard.schemas import (
@@ -35,8 +34,6 @@ from app.modules.users.models import KetersediaanPengurus
 from app.modules.workflow.models import RiwayatStatus
 from app.modules.workflow.service import WorkflowService
 
-_YEAR_PATTERN = re.compile(r"^(\d{4})$")
-_YEAR_MONTH_PATTERN = re.compile(r"^(\d{4})-(\d{2})$")
 _DEFAULT_KOMISI = "Komisi I (Advokasi & Pengawasan)"
 _DEFAULT_CAPACITY = 8
 
@@ -46,40 +43,7 @@ class DashboardService:
 
     @staticmethod
     def _parse_period(raw_period: Optional[str]) -> Tuple[str, Optional[datetime], Optional[datetime]]:
-        cleaned = (raw_period or "all").strip()
-        if not cleaned or cleaned.lower() == "all":
-            return "all", None, None
-
-        m_year = _YEAR_PATTERN.match(cleaned)
-        if m_year:
-            year = int(m_year.group(1))
-            if not (2000 <= year <= 2100):
-                raise BadRequestException(
-                    message=f"Tahun pada parameter period '{cleaned}' di luar rentang valid (2000-2100).",
-                    code="INVALID_PERIOD",
-                )
-            start = datetime(year, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
-            end = datetime(year, 12, 31, 23, 59, 59, 999999, tzinfo=timezone.utc)
-            return f"{year:04d}", start, end
-
-        m_ym = _YEAR_MONTH_PATTERN.match(cleaned)
-        if m_ym:
-            year = int(m_ym.group(1))
-            month = int(m_ym.group(2))
-            if not (2000 <= year <= 2100) or not (1 <= month <= 12):
-                raise BadRequestException(
-                    message=f"Format period '{cleaned}' tidak valid. Gunakan 'all', 'YYYY', atau 'YYYY-MM'.",
-                    code="INVALID_PERIOD",
-                )
-            last_day = calendar.monthrange(year, month)[1]
-            start = datetime(year, month, 1, 0, 0, 0, tzinfo=timezone.utc)
-            end = datetime(year, month, last_day, 23, 59, 59, 999999, tzinfo=timezone.utc)
-            return f"{year:04d}-{month:02d}", start, end
-
-        raise BadRequestException(
-            message=f"Format period '{cleaned}' tidak valid. Gunakan 'all', 'YYYY', atau 'YYYY-MM'.",
-            code="INVALID_PERIOD",
-        )
+        return parse_utc_period(raw_period, allow_empty_as_all=True)
 
     @classmethod
     def _resolve_time_bounds(
@@ -243,7 +207,11 @@ class DashboardService:
             cases_only=False,
             limit=10,
         )
-        agenda_rows = await DashboardRepository.get_upcoming_agendas(session, limit=5)
+        agenda_rows = await DashboardRepository.get_upcoming_agendas(
+            session,
+            today_utc=now_utc.date(),
+            limit=5,
+        )
 
         menunggu = int(core["menunggu_verifikasi"])
         butuh_info = int(core["butuh_info"])

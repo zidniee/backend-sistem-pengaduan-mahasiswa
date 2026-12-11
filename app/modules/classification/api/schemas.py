@@ -1,6 +1,7 @@
 """Pydantic DTOs for Linear SVM + TF-IDF predictions, HITL validation, and re-classification.
 
-Strictly excludes confidence/probability/score fields (D-09) and reporter PII/contact fields.
+Exposes optional calibrated sigmoid probabilities (`CalibratedClassifierCV`) from the final
+experiment artifact while excluding uncalibrated raw `decision_function` scores (D-09) and PII.
 """
 
 from datetime import datetime

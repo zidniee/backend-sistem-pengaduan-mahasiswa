@@ -1,6 +1,6 @@
 """Async SQLAlchemy aggregation repository for Dashboard Summary & Team metrics."""
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import and_, case, func, or_, select, text
@@ -593,8 +593,10 @@ class DashboardRepository:
     async def get_upcoming_agendas(
         session: AsyncSession,
         *,
+        today_utc: Optional[date] = None,
         limit: int = 5,
     ) -> List[AgendaParlemen]:
+        active_today = today_utc or datetime.now(timezone.utc).date()
         stmt = (
             select(AgendaParlemen)
             .where(
@@ -602,6 +604,7 @@ class DashboardRepository:
                 AgendaParlemen.status.in_(
                     (StatusAgendaParlemen.TERJADWAL, StatusAgendaParlemen.BERLANGSUNG)
                 ),
+                AgendaParlemen.tanggal >= active_today,
             )
             .order_by(AgendaParlemen.tanggal.asc(), AgendaParlemen.id.asc())
             .limit(limit)

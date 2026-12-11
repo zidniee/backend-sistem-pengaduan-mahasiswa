@@ -1,8 +1,9 @@
 """Model artifact contract, manifest validation, integrity verification, and safe loader.
 
-Enforces strict Linear SVM (`sklearn.svm.LinearSVC`) + TF-IDF (`TfidfVectorizer`) artifact typing,
-preprocessing fingerprint parity, optional SHA-256 verification, zero confidence score contract,
-and graceful non-blocking loading when trained artifacts are not yet available (`O-01`/`O-02` OPEN).
+Enforces strict Linear SVM (`sklearn.svm.LinearSVC`) + TF-IDF (`TfidfVectorizer`) artifact typing
+(supporting calibrated sigmoid wrapping via `CalibratedClassifierCV`), preprocessing fingerprint parity,
+optional SHA-256 verification, calibrated probability output without raw `decision_function` scores (D-09),
+and graceful non-blocking loading when trained artifacts are unavailable.
 """
 
 from dataclasses import dataclass, field

@@ -5,8 +5,8 @@
 | :--- | :--- |
 | **Versi Dokumen** | `1.2` |
 | **Tanggal** | `2026-12-01` |
-| **Versi OpenAPI Backend** | `3.1.0` (`info.version: 1.0.0`, `11` path unik, `13` operasi aktif) |
-| **Status Dokumen** | Resmi — Baseline Phase 2.2.0 (OpenAPI & Source Code Aktual `Foundation`–`Phase 2.1` + Kontrak Target Phase 2.2.0) |
+| **Versi OpenAPI Backend** | `3.1.0` (`info.version: 1.0.0`, `54` path unik, `81` operasi aktif — mencakup Fase `Foundation`–`Stage 7`) |
+| **Status Dokumen** | Resmi — Phase 2.2.0 (`54` path aktif terimplementasi & target lanjutan) |
 | **Dokumen Terkait** | [Business Rules](./business-rules.md) · [PRD](./PRD.md) · [Arsitektur Teknis](./architecture.md) · [Blueprint Historis Awal](../requirement_api.md) |
 
 > [!IMPORTANT]
@@ -73,7 +73,8 @@ Sesuai implementasi aktual pada `app/modules/auth/schemas.py`, `app/modules/user
 | **Auth Login & Refresh** | User + pesan | `{ "user": AuthUserResponse, "message": "..." }` |
 | **Auth Me & User Detail** | User tunggal | `{ "user": AuthUserResponse \| ManagedUserResponse }` |
 | **Auth Logout** | Status boolean + pesan | `{ "ok": true, "message": "..." }` |
-| **User List (`GET /api/v1/users`)** | List terpaginasi | `{ "items": [ManagedUserResponse], "meta": PaginationMeta }` |
+| **List Terpaginasi Standar (13 endpoint list + `ReportPreviewResponse.table`)** | List terpaginasi seragam | `{ "data": [...], "meta": { "page", "limit", "total_items", "total_pages", "has_next", "has_prev" } }` *(dengan `total_pages = 0` bila `total_items = 0`; `mapping_summary` opsional tetap pada `IssueListResponse`)* |
+| **User List (`GET /api/v1/users`)** | List terpaginasi | `{ "data": [ManagedUserResponse], "meta": PaginationMeta }` |
 | **User Mutasi (`POST`/`PATCH`/`PUT`)** | User termutasi + pesan | `{ "user": ManagedUserResponse, "message": "..." }` |
 
 > [!NOTE]
@@ -373,6 +374,10 @@ Field yang dikembalikan pada `/login`, `/refresh`, dan `/me`:
 - **`ManagedUserResponse`:** `id`, `nama`, `email`, `role`, `role_label`, `nomor_induk`, `status_aktif`, `created_at` (ISO UTC), `updated_at` (ISO UTC), `profil_pengurus` (`StaffProfileResponse | null` — pada `UserManagementService` hanya diserialisasi jika `profil_pengurus.deleted_at IS NULL` dan role ∈ `{"koordinator", "anggota"}`).
 - **`StaffProfileInput` (`extra="forbid"`):** `komisi?` (`2..100`), `jabatan?` (`2..150`), `fakultas?` (`<=100`), `prodi?` (`<=100`), `spesialisasi?` (`string[]`, alias `spesialisasi_json`, `spesialisasiJson`), `ketersediaan?` (`tersedia | padat | cuti_sidang`), `kapasitas_maksimal?` (`1..50`, alias `kapasitasMaksimal`).
 
+> **Catatan Sinkronisasi Pra-Integrasi (Tahap 7.1–7.4):**
+> 1. Seluruh 13 endpoint daftar terpaginasi dan `ReportPreviewResponse.table` menggunakan wrapper seragam `{ "data": [...], "meta": PaginationMeta }` dengan `meta` mencakup `page`, `limit`, `total_items`, `total_pages` (`0` saat `total_items == 0`), `has_next`, dan `has_prev`; sementara 5 endpoint dropdown `/api/v1/meta/*` tetap mengembalikan array domain ringan tanpa pagination.
+> 2. Endpoint `GET /api/v1/users*` mendukung pengelolaan lintas peran oleh `super_admin` (`user.manage`) sambil mengunci aktor non-`super_admin` dengan aturan subset permission & anti-eskalasi ke `super_admin`.
+
 #### 7) `GET /api/v1/users` `[Implemented]`
 - **Tujuan:** Menampilkan daftar akun pengguna non-deleted terpaginasi (`id ASC`) dengan pencarian dan filter.
 - **Auth & Permission:** `CurrentUser` + `user.manage`.
@@ -387,7 +392,7 @@ Field yang dikembalikan pada `/login`, `/refresh`, dan `/me`:
 **Contoh Response `200 OK` `[Contoh Data Fiktif]`:**
 ```json
 {
-  "items": [
+  "data": [
     {
       "id": 2,
       "nama": "Contoh Anggota",
@@ -688,20 +693,20 @@ Field yang dikembalikan pada `/login`, `/refresh`, dan `/me`:
 
 *(Master `kampus` dihapus dari kontrak target karena telah diwakilkan oleh `lokasi_kejadian`.)*
 
-### 5.2 Pengajuan, Pelacakan 2 Faktor, Riwayat Akun & Publikasi Aspirasi `[Planned]`
+### 5.2 Pengajuan, Pelacakan 2 Faktor, Riwayat Akun & Publikasi Aspirasi `[Implemented]`
 
 #### A. Ringkasan Endpoint Publik & Akun Mahasiswa
 
-| Method | Path Usulan | Tujuan | Aktor / Auth & Rate Limit | Status |
+| Method | Path | Tujuan | Aktor / Auth & Rate Limit | Status |
 | :--- | :--- | :--- | :--- | :---: |
-| `POST` | `/api/v1/public/aspirations` | Pengajuan aspirasi (3 model pengiriman) + verifikasi CAPTCHA Cloudflare Turnstile + upload biner opsional ≤ 5 MB + simpan `ip_pengirim_hash` (retensi 30h) + pemicu inferensi ML (*graceful degradation*) + terbitkan nomor tiket (& `kode_akses` 1x bila tanpa login). | Publik / Opsional sesi login + CSRF bila login; RL `5/15minute` | `[Planned]` (`DECIDED`) |
-| `POST` | `/api/v1/public/aspirations/track` | Pelacakan 2 faktor tanpa login dengan body JSON `{ kode_pelacakan, kode_akses }` (verifikasi hash *constant-time*, aktif hingga `Selesai + 30 hari`). | Publik; RL `30/minute` + batas gagal per tiket | `[Planned]` (`DECIDED` 2 faktor · `PROPOSED` metode `POST`) |
-| `GET` | `/api/v1/my/aspirations` & `/{id}` | Daftar & detail riwayat aspirasi permanen milik mahasiswa yang login (`pelapor_id == current_user.id`, termasuk kiriman anonim milik sendiri). | `CurrentUser` (`mahasiswa`/`anggota`/`koordinator`) | `[Planned]` (`DECIDED` riwayat permanen · `PROPOSED` path) |
-| `GET` | `/api/v1/public/aspirations` | Publikasi aduan (`/aspirasi/progres`): hanya baris **`is_publik = true`** terpaginasi, fokus pada *workflow tracking* tindakan Komisi I (`tampil_publik = true`), nol PII/email/WA/kode akses/info rahasia. | Publik; RL global | `[Planned]` (`DECIDED`) |
-| `GET` | `/api/v1/public/aspirations/statistics` | Statistik agregat publik (`/aspirasi/statistik`), zero PII. | Publik; RL global | `[Planned]` |
-| `POST` | `/api/v1/public/aspirations/{ticketCode}/survey` | Survei kepuasan (bintang `1..5` + ulasan opsional) maks. 1x pasca-`Selesai`. Diverifikasi via sesi akun (`pelapor_id == user.id`) atau `kode_akses` dalam 30 hari pasca-`Selesai`. | Pemilik terverifikasi (Akun atau Tiket + Kode Akses) | `[Planned]` (`DECIDED` resolusi `OPEN-04`) |
+| `POST` | `/api/v1/public/aspirations` | Pengajuan aspirasi (3 model pengiriman) + verifikasi CAPTCHA Cloudflare Turnstile + upload biner opsional ≤ 5 MB + simpan `ip_pengirim_hash` (retensi 30h) + pemicu inferensi ML (*graceful degradation*) + terbitkan nomor tiket (& `kode_akses` 1x bila tanpa login). | Publik / Opsional sesi login + CSRF bila login; RL `5/15minute` | **`[Implemented]`** (`DECIDED`) |
+| `POST` | `/api/v1/public/aspirations/track` | Pelacakan 2 faktor tanpa login dengan body JSON `{ kode_pelacakan, kode_akses }` (verifikasi hash *constant-time*, aktif hingga `Selesai + 30 hari`). | Publik; RL `30/minute` + batas gagal per tiket | **`[Implemented]`** (`DECIDED` 2 faktor · `PROPOSED` metode `POST`) |
+| `GET` | `/api/v1/my/aspirations` & `/{id}` | Daftar (`{ data, meta }`) & detail riwayat aspirasi permanen milik mahasiswa yang login (`pelapor_id == current_user.id`, termasuk kiriman anonim milik sendiri). | `CurrentUser` (`mahasiswa`/`anggota`/`koordinator`) | **`[Implemented]`** (`DECIDED` riwayat permanen) |
+| `GET` | `/api/v1/public/aspirations` | Publikasi aduan (`/aspirasi/progres`): hanya baris **`is_publik = true`** terpaginasi (`{ data, meta }`), fokus pada *workflow tracking* tindakan Komisi I (`tampil_publik = true`), nol PII/email/WA/kode akses/info rahasia. | Publik; RL global | **`[Implemented]`** (`DECIDED`) |
+| `GET` | `/api/v1/public/aspirations/statistics` | Statistik agregat publik (`/aspirasi/statistik`), mendukung query opsional `?period=` (`all` [default], `YYYY`, `YYYY-MM`, perhitungan UTC, ketat `400 INVALID_PERIOD`), zero PII & zero teks mentah `lokasi_lainnya`. | Publik; RL global | **`[Implemented]`** (`DECIDED`) |
+| `POST` | `/api/v1/public/aspirations/{ticketCode}/survey` | Survei kepuasan (bintang `1..5` + ulasan opsional) maks. 1x pasca-`Selesai`. Diverifikasi via sesi akun (`pelapor_id == user.id` + CSRF) atau `kode_akses` dalam 30 hari pasca-`Selesai`. | Pemilik terverifikasi (Akun atau Tiket + Kode Akses) | **`[Implemented]`** (`DECIDED` resolusi `OPEN-04`) |
 
-#### B. Spesifikasi Kontrak Target `POST /api/v1/public/aspirations` (`[Planned]`)
+#### B. Spesifikasi Kontrak `POST /api/v1/public/aspirations` (`[Implemented]`)
 - **Content-Type:** `multipart/form-data` (wajib saat mengirim file `attachment`) atau `application/json` (tanpa file).
 - **Field Request Target:**
   - `judul` (`string`, wajib, `8..255`), `isi` (`string`, wajib, `25..10000`), `captcha_token` (`string`, wajib — diverifikasi ke Cloudflare Turnstile sebelum simpan).
@@ -733,7 +738,7 @@ Field yang dikembalikan pada `/login`, `/refresh`, dan `/me`:
 *(Catatan: Field `kode_akses` hanya dikembalikan pada Model 1 tanpa login & Model 2, dan **bernilai `null` / tidak diterbitkan** pada pengiriman dengan login karena pelapor melacak melalui riwayat akunnya. Format `ASP-UMS-2026-0001` berstatus `PROPOSED`.)*
 - **Error Status Codes Target:** `400` (`BAD_REQUEST`, `FILE_UPLOAD_ERROR`, `CAPTCHA_REQUIRED`), `404` (`LOCATION_NOT_FOUND`, `FACULTY_NOT_FOUND`, `STUDY_PROGRAM_NOT_FOUND`), `413` (`PAYLOAD_TOO_LARGE`), `415` (`UNSUPPORTED_MEDIA_TYPE`), `422` (`VALIDATION_ERROR`, `CAPTCHA_INVALID`, `INVALID_STUDENT_EMAIL`, `EMAIL_NIM_MISMATCH`, `INVALID_LOCATION_COMBINATION`, `FACULTY_STUDY_PROGRAM_MISMATCH`), `429` (`RATE_LIMIT_EXCEEDED`), `500` (`DATABASE_ERROR`), `503` (`SERVICE_UNAVAILABLE`, `CAPTCHA_UNAVAILABLE`).
 
-#### C. Spesifikasi Kontrak Target `POST /api/v1/public/aspirations/track` (`[Planned — PROPOSED Metode POST]`)
+#### C. Spesifikasi Kontrak `POST /api/v1/public/aspirations/track` (`[Implemented — PROPOSED Metode POST]`)
 - **Request Body:** `{ "kode_pelacakan": "ASP-UMS-2026-0001", "kode_akses": "KODE-ACAK-SATU-KALI-CONTOH" }`.
 - **Perilaku Keamanan:** Verifikasi *constant-time* terhadap `kode_akses_hash`, menolak bila kedaluwarsa (`NOW_UTC > selesai_pada + 30 hari` → `410 ACCESS_CODE_EXPIRED`), menolak pasangan salah (`401 ACCESS_CODE_INVALID` / `404 TICKET_NOT_FOUND` seragam atau terkontrol tanpa log `kode_akses`), dan tidak pernah mengembalikan identitas pelapor, email, WhatsApp, `kode_akses_hash`, `ip_pengirim_hash`, catatan internal (`tampil_publik = false`), maupun prediksi ML mentah.
 - **Contoh Response Target `200 OK` `[Contoh Data Fiktif]`:**
@@ -793,17 +798,31 @@ Field yang dikembalikan pada `/login`, `/refresh`, dan `/me`:
 | `POST` | `/api/v1/dashboard/cases/{case_id}/assign` | Penetapan atau pengalihan PIC pengurus Komisi I aktif (`riwayat_penugasan` + `riwayat_status` + `workload_advisory` non-blocking). | `CurrentUser` + `aspiration.assign` + CSRF | **`[Implemented — Gelombang 4.4]`** |
 | `GET` | `/api/v1/dashboard/team` | Direktori tim, utilisasi kapasitas aktif, dan statistik kinerja per anggota per periode UTC (`period`, `date_from`/`date_to`, `kategori_id`, `urgensi`, `unit_tujuan`, `status`; `period != all` + `date_from`/`date_to` ditolak `400 INVALID_FILTER_COMBINATION`), tanpa pemeringkatan subjektif dan tanpa PII pelapor. | `CurrentUser` + `dashboard.view` (`koordinator`) | **`[Implemented]`** |
 
-### 5.5 Advocacy, Dashboard Summary, Reports & Lanjutan `[Sebagian Implemented]`
+### 5.5 Advocacy, Dashboard Summary, Reports & Lanjutan `[Sebagian Implemented — Advocacy, Dashboard & Reporting Aktif]`
 
-| Method | Path Usulan | Tujuan | Aktor / Permission Target | Status |
+| Method | Path | Tujuan | Aktor / Permission Target | Status |
 | :--- | :--- | :--- | :--- | :---: |
-| `GET` | `/api/v1/dashboard/audiences` | Daftar & pencarian log audiensi kampus. | `CurrentUser` + `advocacy.manage` | `[Planned]` |
-| `POST` | `/api/v1/dashboard/audiences` | Mencatat log audiensi kampus baru tertaut kode tiket aspirasi. | `CurrentUser` + `advocacy.manage` + CSRF | `[Planned]` |
-| `PATCH` | `/api/v1/dashboard/audiences/{id}` | Memperbarui status, jadwal, atau risalah hasil audiensi. | `CurrentUser` + `advocacy.manage` + CSRF | `[Planned]` |
-| `GET` | `/api/v1/dashboard/issues` | Pemetaan isu agregat (per kategori, kampus, fakultas, unit) dan daftar Bank Isu / Rekomendasi. | `CurrentUser` + `advocacy.manage` | `[Planned]` |
-| `POST` | `/api/v1/dashboard/issues` | Menambahkan rekomendasi kebijakan baru ke Bank Isu. | `CurrentUser` + `advocacy.manage` + CSRF | `[Planned]` |
+| `GET` | `/api/v1/dashboard/audiences` | Daftar & pencarian log audiensi kampus (`search`, `status`, `unit_tujuan`, `date_from`/`date_to`, pagination). | `CurrentUser` + `advocacy.manage` | **`[Implemented]`** |
+| `GET` | `/api/v1/dashboard/audiences/{audience_id}` | Detail log audiensi beserta ringkasan aspirasi tertaut bebas PII & penyensoran judul kasus rahasia. | `CurrentUser` + `advocacy.manage` | **`[Implemented]`** |
+| `POST` | `/api/v1/dashboard/audiences` | Mencatat log audiensi kampus baru dengan validasi unit kanonik UMS, pimpinan aktif, waktu terformat WIB, dan relasi M:N `audiensi_aspirasi`. | `CurrentUser` + `advocacy.manage` + CSRF | **`[Implemented]`** |
+| `PATCH` | `/api/v1/dashboard/audiences/{audience_id}` | Memperbarui metadata, hasil audiensi, atau sinkronisasi idempoten relasi `audiensi_aspirasi`. | `CurrentUser` + `advocacy.manage` + CSRF | **`[Implemented]`** |
+| `DELETE` | `/api/v1/dashboard/audiences/{audience_id}` | Soft delete (`deleted_at`) log audiensi kampus. | `CurrentUser` + `advocacy.manage` + CSRF | **`[Implemented]`** |
+| `GET` | `/api/v1/dashboard/issues` | Daftar terpaginasi Bank Isu (`rekomendasi_isu`) dengan filter & pencarian plus opsional `mapping_summary`. | `CurrentUser` + `advocacy.manage` | **`[Implemented]`** |
+| `GET` | `/api/v1/dashboard/issues/mapping` | Analisis Pemetaan Isu agregat bebas PII (klaster kategori/unit/urgensi, distribusi, & status rekomendasi) memakai ulang SQL `ReportsRepository`/`ReportsService`. | `CurrentUser` + `advocacy.manage` | **`[Implemented]`** |
+| `GET` | `/api/v1/dashboard/issues/{issue_id}` | Detail rekomendasi kebijakan Bank Isu (`rekomendasi_isu`). | `CurrentUser` + `advocacy.manage` | **`[Implemented]`** |
+| `POST` | `/api/v1/dashboard/issues` | Menambahkan rekomendasi kebijakan baru ke Bank Isu (kode otomatis `ISU-*` atau eksplisit unik `409 DUPLICATE_ISSUE_CODE`, kategori aktif, 13 unit resmi). | `CurrentUser` + `advocacy.manage` + CSRF | **`[Implemented]`** |
+| `PATCH` | `/api/v1/dashboard/issues/{issue_id}` | Memperbarui konten, urgensi, atau progres status rekomendasi Bank Isu. | `CurrentUser` + `advocacy.manage` + CSRF | **`[Implemented]`** |
+| `DELETE` | `/api/v1/dashboard/issues/{issue_id}` | Soft delete (`deleted_at`) rekomendasi kebijakan Bank Isu sambil mempertahankan keunikan kode arsip. | `CurrentUser` + `advocacy.manage` + CSRF | **`[Implemented]`** |
+| `GET` | `/api/v1/dashboard/agendas` | Daftar jadwal agenda parlemen terpaginasi dengan pencarian & filter `jenis`, `status`, `period` UTC/`date_from`/`date_to`. | `CurrentUser` + `advocacy.manage` | **`[Implemented]`** |
+| `GET` | `/api/v1/dashboard/agendas/{agenda_id}` | Detail jadwal agenda parlemen (`agenda_parlemen`). | `CurrentUser` + `advocacy.manage` | **`[Implemented]`** |
+| `POST` | `/api/v1/dashboard/agendas` | Menjadwalkan agenda parlemen baru (`waktu_label` atau `waktu_mulai < waktu_selesai`), otomatis tercermin di `/dashboard/summary` & laporan advokasi. | `CurrentUser` + `advocacy.manage` + CSRF | **`[Implemented]`** |
+| `PATCH` | `/api/v1/dashboard/agendas/{agenda_id}` | Memperbarui jadwal, rentang waktu, atau status agenda parlemen. | `CurrentUser` + `advocacy.manage` + CSRF | **`[Implemented]`** |
+| `DELETE` | `/api/v1/dashboard/agendas/{agenda_id}` | Soft delete (`deleted_at`) jadwal agenda parlemen. | `CurrentUser` + `advocacy.manage` + CSRF | **`[Implemented]`** |
 | `GET` | `/api/v1/dashboard/summary` | Agregasi terpadu seluruh KPI (total aspirasi, intake/kasus, resolusi, fast response, durasi selesai, SLA breach, eskalasi, kepuasan mahasiswa), alur 5 tahap, tren 6/12/18 bulan, distribusi kategori/urgensi/unit tujuan, top-5 kasus perhatian, rekap validasi ML, utilisasi tim, aktivitas terbaru, dan agenda mendatang dalam rentang UTC (`period`: `all`/`YYYY`/`YYYY-MM`, `date_from`/`date_to`, `trend_months`, `kategori_id`, `urgensi`, `unit_tujuan`, `status`; `period != all` + `date_from`/`date_to` ditolak `400 INVALID_FILTER_COMBINATION`). | `CurrentUser` + `dashboard.view` (`koordinator`) | **`[Implemented]`** |
-| `GET` | `/api/v1/dashboard/reports/export` | Pratinjau laporan terpaginasi (`download=0`) atau streaming berkas PDF/XLSX/CSV (`download=1`) dengan 2 mode privasi & audit `riwayat_ekspor`. | `CurrentUser` + `report.export` | `[Planned]` |
-| `GET` | `/api/v1/dashboard/reports/history` | Riwayat audit ekspor laporan (`riwayat_ekspor`). | `CurrentUser` + `report.export` | `[Planned]` |
+| `GET` | `/api/v1/dashboard/reports/{report_type}/preview` | Pratinjau analytics terpadu (KPI + pembanding periode, grafik agregat, dan tabel terpaginasi `limit <= 100`) untuk 5 laporan (`rekap-aspirasi`, `rekap-kasus`, `kinerja-sla`, `pemetaan-isu`, `aktivitas-advokasi`) berbasis `ResolvedReportContext` & UTC; menolak filter tidak relevan per tipe laporan (`400 INVALID_FILTER_FOR_REPORT_TYPE`) dan memaksa `pemetaan-isu` ke `standar-kelembagaan`. | `CurrentUser` + `report.export` (`koordinator`) | **`[Implemented]`** |
+| `GET` | `/api/v1/dashboard/reports/export` | Alias pratinjau JSON *read-only* kompatibel kontrak awal (mendelegasikan langsung ke `AnalyticsCore` identik dengan `/{report_type}/preview`). | `CurrentUser` + `report.export` (`koordinator`) | **`[Implemented]`** |
+| `POST` | `/api/v1/dashboard/reports/{report_type}/export` | Mengeksekusi generasi file **PDF (`fpdf2`)**, **XLSX (`openpyxl write_only=True`)**, atau **CSV** (anti formula injection `=,+,-,@`) di luar event loop (`asyncio.to_thread`), menyimpan berkas privat UUID ke `UPLOAD_DIR/reports/` (TTL 24 jam), menegakkan batas `MAX_ROWS` (`400 EXPORT_ROW_LIMIT_EXCEEDED`), dan mencatat baris audit `riwayat_ekspor` (`Berhasil`/`Gagal`). | `CurrentUser` + `report.export` + CSRF | **`[Implemented]`** |
+| `GET` | `/api/v1/dashboard/reports/history` | Riwayat audit ekspor laporan (`riwayat_ekspor`) terpaginasi dengan pencarian & filter `type`, `period`, `format`, `status` (tanpa mengekspos `storage_key`). | `CurrentUser` + `report.export` (`koordinator`) | **`[Implemented]`** |
+| `GET` | `/api/v1/dashboard/reports/{export_id}/download` | Mengunduh berkas laporan privat dari `UPLOAD_DIR/reports/` dengan cek kedaluwarsa (`410 REPORT_EXPORT_EXPIRED`), anti-*path traversal*, dan penguncian pembuat khusus `audit-internal` (`403 FORBIDDEN_REPORT_OWNER`). | `CurrentUser` + `report.export` | **`[Implemented]`** |
 | `GET`/`POST`/`PATCH` | `/api/v1/agendas*` *(opsional)* | Pengelolaan & publikasi `agenda_parlemen` dinamis (menunggu keputusan OPEN-05). | Publik (read) / `koordinator` (write) | `[Planned]` |
 | `POST` | `/api/v1/auth/change-password`, `/register` | Ubah kata sandi akun sendiri & registrasi mandiri mahasiswa (pengembangan lanjutan). | `CurrentUser` / Publik | `[Planned]` |

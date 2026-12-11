@@ -18,6 +18,21 @@ class PaginationMeta(BaseModel):
     has_prev: bool = Field(..., description="Whether a previous page exists")
 
 
+def build_pagination_meta(page: int, limit: int, total_items: int) -> PaginationMeta:
+    """Build standardized pagination metadata (`total_pages = 0` when `total_items = 0`)."""
+    safe_page = max(1, page)
+    safe_limit = max(1, limit)
+    total_pages = math.ceil(total_items / safe_limit) if total_items > 0 else 0
+    return PaginationMeta(
+        page=safe_page,
+        limit=safe_limit,
+        total_items=total_items,
+        total_pages=total_pages,
+        has_next=total_pages > 0 and safe_page < total_pages,
+        has_prev=total_pages > 0 and safe_page > 1,
+    )
+
+
 class ApiResponse(BaseModel, Generic[T]):
     """Standard success API response schema for FastAPI endpoints."""
     success: bool = Field(True, description="Indicates request success status")
@@ -72,21 +87,14 @@ def paginated_response(
     """Build a standard JSONResponse for paginated operations."""
     page = max(1, page)
     limit = max(1, limit)
-    total_pages = math.ceil(total_items / limit) if total_items > 0 else 1
+    meta = build_pagination_meta(page, limit, total_items)
 
     payload = {
         "success": True,
         "status_code": status_code,
         "message": message,
         "data": items,
-        "meta": {
-            "page": page,
-            "limit": limit,
-            "total_items": total_items,
-            "total_pages": total_pages,
-            "has_next": page < total_pages,
-            "has_prev": page > 1,
-        },
+        "meta": meta.model_dump(),
     }
     return JSONResponse(status_code=status_code, content=payload)
 

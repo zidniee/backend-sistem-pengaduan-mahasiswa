@@ -180,8 +180,8 @@ def test_user_management_list_search_filter_pagination_and_detail() -> None:
                 p1 = client.get("/api/v1/users?page=1&limit=2")
                 assert p1.status_code == 200
                 b1 = p1.json()
-                assert set(b1.keys()) == {"items", "meta"}
-                assert len(b1["items"]) == 2
+                assert set(b1.keys()) == {"data", "meta"}
+                assert len(b1["data"]) == 2
                 assert b1["meta"]["page"] == 1
                 assert b1["meta"]["limit"] == 2
                 assert b1["meta"]["total_items"] >= 7
@@ -191,8 +191,8 @@ def test_user_management_list_search_filter_pagination_and_detail() -> None:
                 p2 = client.get("/api/v1/users?page=2&limit=2")
                 assert p2.status_code == 200
                 b2 = p2.json()
-                ids_p1 = [u["id"] for u in b1["items"]]
-                ids_p2 = [u["id"] for u in b2["items"]]
+                ids_p1 = [u["id"] for u in b1["data"]]
+                ids_p2 = [u["id"] for u in b2["data"]]
                 assert ids_p1 == sorted(ids_p1)
                 assert ids_p2 == sorted(ids_p2)
                 assert set(ids_p1).isdisjoint(set(ids_p2))
@@ -200,22 +200,22 @@ def test_user_management_list_search_filter_pagination_and_detail() -> None:
                 # 2. Search by nama, email, and NIM
                 by_name = client.get("/api/v1/users?search=Citra%20Filter")
                 assert by_name.status_code == 200
-                assert [u["id"] for u in by_name.json()["items"]] == [uid2]
+                assert [u["id"] for u in by_name.json()["data"]] == [uid2]
 
                 by_nim = client.get("/api/v1/users?search=UM-LST-001")
                 assert by_nim.status_code == 200
-                assert [u["id"] for u in by_nim.json()["items"]] == [uid1]
+                assert [u["id"] for u in by_nim.json()["data"]] == [uid1]
 
                 # 3. Filter by role and status
                 by_role_status = client.get(
                     "/api/v1/users?role=mahasiswa&status=inactive&search=um.list."
                 )
                 assert by_role_status.status_code == 200
-                assert [u["id"] for u in by_role_status.json()["items"]] == [uid2]
+                assert [u["id"] for u in by_role_status.json()["data"]] == [uid2]
 
                 by_active = client.get("/api/v1/users?status=active&search=Dina%20Filter")
                 assert by_active.status_code == 200
-                assert [u["id"] for u in by_active.json()["items"]] == [uid3]
+                assert [u["id"] for u in by_active.json()["data"]] == [uid3]
 
                 # Invalid filter rejects cleanly with 400
                 assert client.get("/api/v1/users?role=hacker").status_code == 400
@@ -224,7 +224,7 @@ def test_user_management_list_search_filter_pagination_and_detail() -> None:
                 # 4. Detail endpoint for seeded staff (with profil_pengurus), student, and 404
                 list_coord = client.get("/api/v1/users?search=ketua.komisi1%40dpm.ums.ac.id")
                 assert list_coord.status_code == 200
-                coord_id = list_coord.json()["items"][0]["id"]
+                coord_id = list_coord.json()["data"][0]["id"]
 
                 detail_ok = client.get(f"/api/v1/users/{coord_id}")
                 assert detail_ok.status_code == 200
@@ -830,3 +830,124 @@ def test_user_management_authorization_csrf_and_db_failure(
                 "code": "DATABASE_ERROR",
                 "details": None,
             }
+
+
+def test_user_management_super_admin_actor_and_isolation() -> None:
+    """Verify real super_admin actor manages all user roles while non-super_admin cannot escalate."""
+    _reset_limiter_sync()
+    app = create_app()
+    sa_email = "sec01.superadmin@dpm.ums.ac.id"
+    sa_pw = "Sec01SuperAdmin!2026"
+    created_emails = [
+        sa_email,
+        "sec01.mhs@student.ums.ac.id",
+        "sec01.anggota@dpm.ums.ac.id",
+        "sec01.koor@dpm.ums.ac.id",
+    ]
+    _delete_users_by_emails(*created_emails)
+    _create_temp_user(
+        nama="Super Admin SEC01",
+        email=sa_email,
+        nomor_induk="SASEC01",
+        password=sa_pw,
+        peran=PeranPengguna.SUPER_ADMIN,
+        status_aktif=True,
+    )
+
+    try:
+        with TestClient(app) as client:
+            csrf = _login_and_get_csrf(client, sa_email, sa_pw)
+            headers = {settings.CSRF_HEADER_NAME: csrf}
+
+            # 1. super_admin creates mahasiswa, anggota, and koordinator without FORBIDDEN_ROLE_ESCALATION
+            r_mhs = client.post(
+                "/api/v1/users",
+                headers=headers,
+                json={
+                    "nama": "Mahasiswa SEC01",
+                    "email": "sec01.mhs@student.ums.ac.id",
+                    "nomor_induk": "L200990101",
+                    "password": "StudentSec01!2026",
+                    "role": "mahasiswa",
+                },
+            )
+            assert r_mhs.status_code == 201, r_mhs.text
+            mhs_id = r_mhs.json()["user"]["id"]
+
+            r_ang = client.post(
+                "/api/v1/users",
+                headers=headers,
+                json={
+                    "nama": "Anggota SEC01",
+                    "email": "sec01.anggota@dpm.ums.ac.id",
+                    "nomor_induk": "A510990102",
+                    "password": "AnggotaSec01!2026",
+                    "role": "anggota",
+                    "profil_pengurus": {
+                        "komisi": "Komisi I",
+                        "jabatan": "Staf Advokasi",
+                        "kapasitas_maksimal": 6,
+                    },
+                },
+            )
+            assert r_ang.status_code == 201, r_ang.text
+
+            r_koor = client.post(
+                "/api/v1/users",
+                headers=headers,
+                json={
+                    "nama": "Koordinator SEC01",
+                    "email": "sec01.koor@dpm.ums.ac.id",
+                    "nomor_induk": "C100990103",
+                    "password": "KoorSec01!2026",
+                    "role": "koordinator",
+                    "profil_pengurus": {
+                        "komisi": "Komisi I",
+                        "jabatan": "Ketua Komisi I",
+                    },
+                },
+            )
+            assert r_koor.status_code == 201, r_koor.text
+
+            # 2. super_admin promotes mahasiswa -> anggota -> koordinator via PUT /users/{id}/role
+            r_prom = client.put(
+                f"/api/v1/users/{mhs_id}/role",
+                headers=headers,
+                json={
+                    "role": "koordinator",
+                    "profil_pengurus": {"komisi": "Komisi I", "jabatan": "Wakil Ketua Komisi I"},
+                },
+            )
+            assert r_prom.status_code == 200, r_prom.text
+            assert r_prom.json()["user"]["role"] == "koordinator"
+
+            # 3. super_admin remains isolated from Komisi I operational and master endpoints
+            for forbidden_path in ("/api/v1/dashboard/summary", "/api/v1/admin/meta/categories"):
+                r_iso = client.get(forbidden_path)
+                assert r_iso.status_code == 403
+                assert r_iso.json()["code"] == "FORBIDDEN_PERMISSION"
+
+        # 4. Non-super_admin (koordinator even with temporary user.manage) still blocked from assigning super_admin
+        with _temporary_user_manage_grant("koordinator"):
+            _reset_limiter_sync()
+            with TestClient(app) as koor_client:
+                koor_csrf = _login_and_get_csrf(
+                    koor_client,
+                    settings.SEED_COORDINATOR_EMAIL,
+                    settings.SEED_COORDINATOR_PASSWORD,
+                )
+                r_esc = koor_client.post(
+                    "/api/v1/users",
+                    headers={settings.CSRF_HEADER_NAME: koor_csrf},
+                    json={
+                        "nama": "Illegal Escalation",
+                        "email": "sec01.illegal@dpm.ums.ac.id",
+                        "nomor_induk": "SA999",
+                        "password": "IllegalEsc!2026",
+                        "role": "super_admin",
+                    },
+                )
+                assert r_esc.status_code == 403
+                assert r_esc.json()["code"] == "FORBIDDEN_ROLE_ESCALATION"
+    finally:
+        _delete_users_by_emails(*created_emails)

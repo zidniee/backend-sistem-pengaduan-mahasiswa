@@ -604,7 +604,7 @@ def test_workflow_filters_timeline_and_attachment_download_bola(
                 params={"unit_tujuan": "Direktorat Keuangan"},
             )
             assert r_unit.status_code == 200
-            assert [i["id"] for i in r_unit.json()["items"]] == [seeded["intake_id"]]
+            assert [i["id"] for i in r_unit.json()["data"]] == [seeded["intake_id"]]
 
             r_date = koor_client.get(
                 "/api/v1/dashboard/aspirations",
@@ -614,7 +614,7 @@ def test_workflow_filters_timeline_and_attachment_download_bola(
                 },
             )
             assert r_date.status_code == 200
-            assert [i["id"] for i in r_date.json()["items"]] == [seeded["intake_id"]]
+            assert [i["id"] for i in r_date.json()["data"]] == [seeded["intake_id"]]
 
             assert (
                 koor_client.get(
@@ -634,14 +634,14 @@ def test_workflow_filters_timeline_and_attachment_download_bola(
             # Case filters: unit_tujuan, overdue=true/false, sla_from/sla_to
             r_ovd = koor_client.get("/api/v1/dashboard/cases", params={"overdue": "true"})
             assert r_ovd.status_code == 200
-            assert {i["id"] for i in r_ovd.json()["items"]} == {
+            assert {i["id"] for i in r_ovd.json()["data"]} == {
                 seeded["overdue_case_id"],
                 seeded["closed_late_id"],
             }
 
             r_ontrack = koor_client.get("/api/v1/dashboard/cases", params={"overdue": "false"})
             assert r_ontrack.status_code == 200
-            assert [i["id"] for i in r_ontrack.json()["items"]] == [seeded["ontrack_id"]]
+            assert [i["id"] for i in r_ontrack.json()["data"]] == [seeded["ontrack_id"]]
 
             r_sla = koor_client.get(
                 "/api/v1/dashboard/cases",
@@ -652,7 +652,7 @@ def test_workflow_filters_timeline_and_attachment_download_bola(
                 },
             )
             assert r_sla.status_code == 200
-            assert [i["id"] for i in r_sla.json()["items"]] == [seeded["ontrack_id"]]
+            assert [i["id"] for i in r_sla.json()["data"]] == [seeded["ontrack_id"]]
 
             # Unified timeline on /cases/{id}/history
             r_hist = koor_client.get(f"/api/v1/dashboard/cases/{seeded['overdue_case_id']}/history")
@@ -685,7 +685,7 @@ def test_workflow_filters_timeline_and_attachment_download_bola(
             # anggota1 with overdue=true ONLY sees own overdue case (never anggota2's closed_late_case)
             r_a1_ovd = a1_client.get("/api/v1/dashboard/cases", params={"overdue": "true"})
             assert r_a1_ovd.status_code == 200
-            assert [i["id"] for i in r_a1_ovd.json()["items"]] == [seeded["overdue_case_id"]]
+            assert [i["id"] for i in r_a1_ovd.json()["data"]] == [seeded["overdue_case_id"]]
 
             # anggota1 CAN download attachment of own case
             r_a1_dl = a1_client.get(f"/api/v1/dashboard/attachments/{seeded['att_case_id']}/download")

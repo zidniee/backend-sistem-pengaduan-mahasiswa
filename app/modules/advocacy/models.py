@@ -199,6 +199,8 @@ class RiwayatEkspor(Base):
     __tablename__ = "riwayat_ekspor"
     __table_args__ = (
         Index("idx_ekspor_created", "created_at"),
+        Index("idx_ekspor_pengguna_created", "pengguna_id", "created_at"),
+        Index("idx_ekspor_expires", "expires_at"),
         MYSQL_TABLE_OPTS,
     )
 
@@ -230,6 +232,8 @@ class RiwayatEkspor(Base):
         nullable=False,
     )
     nama_file: Mapped[str] = mapped_column(String(255), nullable=False)
+    storage_key: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[StatusEkspor] = mapped_column(
         mysql_enum(StatusEkspor, name="status_ekspor_enum"),
         default=StatusEkspor.BERHASIL,

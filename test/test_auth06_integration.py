@@ -1211,8 +1211,22 @@ def test_auth06_security_route_inventory_log_redaction_and_rate_limit_spoof(
         "/api/v1/dashboard/attachments/{attachment_id}/download",
         "/api/v1/dashboard/summary",
         "/api/v1/dashboard/team",
+        "/api/v1/dashboard/audiences",
+        "/api/v1/dashboard/audiences/{audience_id}",
+        "/api/v1/dashboard/issues",
+        "/api/v1/dashboard/issues/mapping",
+        "/api/v1/dashboard/issues/{issue_id}",
+        "/api/v1/dashboard/agendas",
+        "/api/v1/dashboard/agendas/{agenda_id}",
+        "/api/v1/dashboard/reports/history",
+        "/api/v1/dashboard/reports/export",
+        "/api/v1/dashboard/reports/{report_type}/preview",
+        "/api/v1/dashboard/reports/{report_type}/export",
+        "/api/v1/dashboard/reports/{export_id}/download",
         "/api/v1/public/aspirations",
         "/api/v1/public/aspirations/track",
+        "/api/v1/public/aspirations/statistics",
+        "/api/v1/public/aspirations/{ticketCode}/survey",
         "/api/v1/my/aspirations",
         "/api/v1/my/aspirations/{aspiration_id}",
         "/api/v1/auth/login",
@@ -1246,6 +1260,12 @@ def test_auth06_security_route_inventory_log_redaction_and_rate_limit_spoof(
         elif path == "/api/v1/public/aspirations/track":
             assert methods == ("POST",), f"Unexpected HTTP methods on {path}: {methods}"
             assert any("rate_limit" in s for s in dep_calls), f"Missing rate_limit on {path}"
+        elif path == "/api/v1/public/aspirations/statistics":
+            assert methods == ("GET",), f"Unexpected HTTP methods on {path}: {methods}"
+        elif path == "/api/v1/public/aspirations/{ticketCode}/survey":
+            assert methods == ("POST",), f"Unexpected HTTP methods on {path}: {methods}"
+            assert any("rate_limit" in s for s in dep_calls), f"Missing rate_limit on POST {path}"
+            assert any("require_csrf" in s for s in dep_calls), f"Missing require_csrf on POST {path}"
         elif path.startswith("/api/v1/my/aspirations"):
             assert any("get_current_user" in s for s in dep_calls), f"Missing get_current_user on {path}"
         elif path.startswith("/api/v1/users"):

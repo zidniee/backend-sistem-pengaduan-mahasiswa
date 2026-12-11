@@ -422,7 +422,7 @@ class DashboardAspirationListItem(BaseModel):
 class DashboardAspirationListResponse(BaseModel):
     """Paginated listing response for GET /api/v1/dashboard/aspirations and /cases."""
 
-    items: List[DashboardAspirationListItem]
+    data: List[DashboardAspirationListItem]
     meta: PaginationMeta
 
 

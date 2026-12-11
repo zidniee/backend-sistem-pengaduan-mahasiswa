@@ -415,15 +415,15 @@ def test_wave43_faculty_crud_pagination_search_filter_sort_and_duplicates(
             assert body_p1["meta"]["total_items"] == 3
             assert body_p1["meta"]["total_pages"] == 2
             assert body_p1["meta"]["has_next"] is True
-            assert [x["kode"] for x in body_p1["items"]] == ["FEB", "FH"]
+            assert [x["kode"] for x in body_p1["data"]] == ["FEB", "FH"]
 
             r_search = client.get("/api/v1/admin/meta/faculties", params={"search": "informatika"})
             assert r_search.status_code == 200
-            assert [x["id"] for x in r_search.json()["items"]] == [f1["id"]]
+            assert [x["id"] for x in r_search.json()["data"]] == [f1["id"]]
 
             r_inactive = client.get("/api/v1/admin/meta/faculties", params={"status": "inactive"})
             assert r_inactive.status_code == 200
-            assert [x["id"] for x in r_inactive.json()["items"]] == [f3["id"]]
+            assert [x["id"] for x in r_inactive.json()["data"]] == [f3["id"]]
 
             # Invalid filter/sort parameters -> 400
             assert (
@@ -601,7 +601,7 @@ def test_wave43_study_program_crud_faculty_relation_and_cascading_meta(
                 params={"fakultas_id": f_fh["id"], "jenjang": "S2"},
             )
             assert r_list.status_code == 200
-            assert [x["id"] for x in r_list.json()["items"]] == [p3["id"]]
+            assert [x["id"] for x in r_list.json()["data"]] == [p3["id"]]
 
             # Public cascading dropdown ?fakultas_id=...
             r_pub_fki = client.get(
@@ -722,7 +722,7 @@ def test_wave43_location_crud_normalization_duplicates_and_public_meta(
                 params={"search": "walidah", "sort_by": "nama_gedung", "sort_order": "desc"},
             )
             assert r_search.status_code == 200
-            assert [x["id"] for x in r_search.json()["items"]] == [loc3["id"]]
+            assert [x["id"] for x in r_search.json()["data"]] == [loc3["id"]]
 
             r_upd = client.patch(
                 f"/api/v1/admin/meta/locations/{loc2['id']}",
@@ -833,7 +833,7 @@ def test_wave43_category_crud_and_public_meta_categories_sync(
                 params={"search": _TEST_CATEGORY_PREFIX, "sort_by": "target_sla_hari", "sort_order": "desc"},
             )
             assert r_list.status_code == 200
-            assert [x["id"] for x in r_list.json()["items"]] == [cat["id"]]
+            assert [x["id"] for x in r_list.json()["data"]] == [cat["id"]]
 
             # Soft delete unreferenced category
             r_del = client.delete(f"/api/v1/admin/meta/categories/{cat['id']}", headers=headers)

@@ -62,8 +62,19 @@ def test_standalone_model_and_policy_imports_have_no_circular_import() -> None:
         "from app.modules.dashboard.repository import DashboardRepository",
         "from app.modules.dashboard.service import DashboardService",
         "from app.modules.dashboard.router import router as dashboard_router",
+        "from app.modules.reports.schemas import ReportPreviewResponse, ResolvedReportContext",
+        "from app.modules.reports.repository import ReportsRepository",
+        "from app.modules.reports.analytics import AnalyticsCore",
+        "from app.modules.reports.exporters import sanitize_csv_cell, sanitize_pdf_text",
+        "from app.modules.reports.service import ReportsService",
+        "from app.modules.reports.router import router as reports_router",
         "from app.modules.advocacy.models import Audiensi, AudiensiAspirasi, RekomendasiIsu, RiwayatEkspor, AgendaParlemen",
-        "from app.main import app; assert len(app.openapi()['paths']) == 40",
+        "from app.modules.advocacy.dependencies import AdvocacyManageAuth, CsrfProtection",
+        "from app.modules.advocacy.schemas import AudienceCreateRequest, AudienceListResponse, IssueCreateRequest, IssueMappingResponse, AgendaCreateRequest",
+        "from app.modules.advocacy.repository import AdvocacyRepository",
+        "from app.modules.advocacy.service import AdvocacyService",
+        "from app.modules.advocacy.router import router as advocacy_router",
+        "from app.main import app; assert len(app.openapi()['paths']) == 54",
     ]
     for stmt in import_statements:
         proc = subprocess.run(

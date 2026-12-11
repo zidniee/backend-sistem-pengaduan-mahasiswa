@@ -20,7 +20,7 @@ from app.core.exceptions import (
 )
 from app.core.logging import get_logger
 from app.core.rate_limiter import default_rate_limiter, parse_rate_limit
-from app.core.response import PaginationMeta
+from app.core.response import build_pagination_meta
 from app.core.security import (
     generate_access_code,
     hash_access_code,
@@ -51,6 +51,12 @@ from app.modules.aspirations.repository import (
     CategoryRepository,
     MasterLookupRepository,
 )
+from app.core.exceptions import BadRequestException, ForbiddenException
+from app.core.period import (
+    build_utc_month_window,
+    format_month_label_id,
+    parse_utc_period,
+)
 from app.modules.aspirations.schemas import (
     CategoryListResponse,
     CategoryResponse,
@@ -59,8 +65,16 @@ from app.modules.aspirations.schemas import (
     MyAspirationSummaryResponse,
     PublicAspirationCreateRequest,
     PublicAspirationCreateResponse,
+    PublicCategoryStatItem,
     PublicFeedItemResponse,
     PublicFeedListResponse,
+    PublicLocationStatItem,
+    PublicMonthlyTrendItem,
+    PublicStatisticsResponse,
+    PublicStatisticsSummary,
+    PublicStatusStatItem,
+    PublicSurveyCreateRequest,
+    PublicSurveyResponse,
     PublicTimelineItemResponse,
     PublicTrackItemResponse,
     PublicTrackRequest,
@@ -695,7 +709,6 @@ class AspirationService:
             page=page,
             limit=limit,
         )
-        total_pages = math.ceil(total_items / limit) if total_items > 0 else 1
         items: List[PublicFeedItemResponse] = []
         for asp in records:
             status_publik, progress_percent = map_public_status_and_progress(
@@ -723,15 +736,8 @@ class AspirationService:
             )
 
         return PublicFeedListResponse(
-            items=items,
-            meta=PaginationMeta(
-                page=page,
-                limit=limit,
-                total_items=total_items,
-                total_pages=total_pages,
-                has_next=page < total_pages,
-                has_prev=page > 1,
-            ),
+            data=items,
+            meta=build_pagination_meta(page, limit, total_items),
         )
 
     @staticmethod
@@ -749,7 +755,6 @@ class AspirationService:
             page=page,
             limit=limit,
         )
-        total_pages = math.ceil(total_items / limit) if total_items > 0 else 1
         items: List[MyAspirationSummaryResponse] = []
         for asp in records:
             status_publik, progress_percent = map_public_status_and_progress(
@@ -780,15 +785,8 @@ class AspirationService:
             )
 
         return MyAspirationListResponse(
-            items=items,
-            meta=PaginationMeta(
-                page=page,
-                limit=limit,
-                total_items=total_items,
-                total_pages=total_pages,
-                has_next=page < total_pages,
-                has_prev=page > 1,
-            ),
+            data=items,
+            meta=build_pagination_meta(page, limit, total_items),
         )
 
     @staticmethod
@@ -856,4 +854,258 @@ class AspirationService:
             ),
             created_at=asp.created_at,
             updated_at=asp.updated_at,
+        )
+
+    @staticmethod
+    async def submit_public_survey(
+        session: AsyncSession,
+        *,
+        ticket_code: str,
+        payload: PublicSurveyCreateRequest,
+        current_user: Optional[Pengguna],
+    ) -> PublicSurveyResponse:
+        """Record a post-resolution satisfaction survey once per ticket via owner session OR 2FA code."""
+        normalized_ticket = ticket_code.strip().upper()
+        if len(normalized_ticket) < 4:
+            raise BadRequestException(
+                message="Nomor tiket pelacakan tidak valid.",
+                code="INVALID_TICKET_CODE",
+            )
+
+        if payload.kode_akses is not None:
+            ticket_bucket = _ticket_rate_limit_bucket(normalized_ticket)
+            ticket_rule = parse_rate_limit(settings.RATE_LIMIT_PUBLIC_TRACK_TICKET)
+            peek_decision = await default_rate_limiter.peek(ticket_bucket, ticket_rule)
+            if not peek_decision.allowed:
+                raise RateLimitExceededException(
+                    message=(
+                        "Terlalu banyak percobaan kode akses gagal untuk tiket ini. "
+                        "Silakan coba lagi nanti."
+                    ),
+                    retry_after_seconds=peek_decision.retry_after_seconds,
+                )
+
+            aspiration = await AspirationRepository.get_by_ticket_for_tracking(
+                session,
+                normalized_ticket,
+            )
+            stored_hash = aspiration.kode_akses_hash if aspiration is not None else None
+            is_valid_code = verify_access_code(payload.kode_akses, stored_hash)
+            if aspiration is None or not is_valid_code:
+                hit_decision = await default_rate_limiter.check(ticket_bucket, ticket_rule)
+                logger.warning("Public 2FA survey verification failed")
+                if not hit_decision.allowed:
+                    raise RateLimitExceededException(
+                        message=(
+                            "Terlalu banyak percobaan kode akses gagal untuk tiket ini. "
+                            "Silakan coba lagi nanti."
+                        ),
+                        retry_after_seconds=hit_decision.retry_after_seconds,
+                    )
+                raise UnauthorizedException(
+                    message="Nomor tiket atau kode akses rahasia tidak valid.",
+                    code="ACCESS_CODE_INVALID",
+                )
+
+            await default_rate_limiter.clear(ticket_bucket)
+
+            if is_access_code_expired(aspiration):
+                raise GoneException(
+                    message=(
+                        "Kode akses telah kedaluwarsa (melebihi 30 hari setelah aspirasi selesai). "
+                        "Data aspirasi tetap tersimpan sebagai arsip."
+                    ),
+                    code="ACCESS_CODE_EXPIRED",
+                )
+        else:
+            if current_user is None:
+                raise UnauthorizedException(
+                    message=(
+                        "Harap login sebagai pemilik aspirasi atau sertakan kode akses rahasia yang valid."
+                    ),
+                    code="SURVEY_AUTH_REQUIRED",
+                )
+            aspiration = await AspirationRepository.get_by_ticket_for_tracking(
+                session,
+                normalized_ticket,
+            )
+            if aspiration is None:
+                raise NotFoundException(
+                    message="Aspirasi tidak ditemukan.",
+                    code="ASPIRATION_NOT_FOUND",
+                )
+            if aspiration.pelapor_id != current_user.id:
+                raise ForbiddenException(
+                    message="Anda tidak memiliki akses untuk mengisi survei aspirasi ini.",
+                    code="FORBIDDEN_ACCESS",
+                )
+
+        if aspiration.status != StatusAspirasi.SELESAI:
+            raise ConflictException(
+                message="Survei kepuasan hanya dapat diisi setelah aspirasi berstatus Selesai.",
+                code="SURVEY_NOT_ELIGIBLE",
+            )
+
+        already_submitted = (
+            aspiration.survei_kepuasan is not None
+            and aspiration.survei_kepuasan.deleted_at is None
+        )
+        if already_submitted:
+            raise ConflictException(
+                message="Survei kepuasan untuk aspirasi ini sudah pernah dikirim.",
+                code="SURVEY_ALREADY_SUBMITTED",
+            )
+
+        aspiration_id = aspiration.id
+        aspiration_ticket = aspiration.kode_pelacakan
+        try:
+            survey = await AspirationRepository.create_survey_record(
+                session,
+                aspirasi_id=aspiration_id,
+                skor_bintang=payload.skor_bintang,
+                ulasan=payload.ulasan,
+            )
+            survey_id = survey.id
+            created_at = (
+                survey.created_at.astimezone(timezone.utc)
+                if survey.created_at.tzinfo is not None
+                else survey.created_at.replace(tzinfo=timezone.utc)
+            )
+            await session.commit()
+        except IntegrityError as exc:
+            await session.rollback()
+            raise ConflictException(
+                message="Survei kepuasan untuk aspirasi ini sudah pernah dikirim.",
+                code="SURVEY_ALREADY_SUBMITTED",
+            ) from exc
+
+        logger.info("Public satisfaction survey submitted (aspiration_id=%d)", aspiration_id)
+        return PublicSurveyResponse(
+            id=survey_id,
+            kode_pelacakan=aspiration_ticket,
+            skor_bintang=payload.skor_bintang,
+            survey_submitted=True,
+            created_at=created_at,
+        )
+
+    @staticmethod
+    async def get_public_statistics(
+        session: AsyncSession,
+        *,
+        period: Optional[str] = "all",
+    ) -> PublicStatisticsResponse:
+        """Compute strictly aggregate, PII-free public transparency statistics over UTC windows."""
+        period_key, period_start, period_end = parse_utc_period(
+            period,
+            allow_empty_as_all=False,
+        )
+        now_utc = datetime.now(timezone.utc)
+        month_keys, trend_start, trend_end = build_utc_month_window(
+            period_key,
+            period_start,
+            period_end,
+            now_utc,
+            default_months=6,
+        )
+
+        raw = await AspirationRepository.get_public_statistics(
+            session,
+            period_start_utc=period_start,
+            period_end_utc=period_end,
+            trend_start_utc=trend_start,
+            trend_end_utc=trend_end,
+        )
+
+        status_counts: dict[str, int] = {
+            str(r["status_publik"]): int(r["total"] or 0)
+            for r in raw["status_rows"]
+        }
+        total_aspirasi = sum(status_counts.values())
+        menunggu_verifikasi = status_counts.get("Menunggu Verifikasi", 0)
+        selesai = status_counts.get("Selesai", 0)
+        ditolak = status_counts.get("Ditolak", 0)
+        sedang_diproses = (
+            status_counts.get("Diverifikasi", 0)
+            + status_counts.get("Dalam Penanganan", 0)
+            + status_counts.get("Menunggu Tindak Lanjut", 0)
+        )
+        completion_rate = (
+            round((selesai / total_aspirasi) * 100.0, 1)
+            if total_aspirasi > 0
+            else 0.0
+        )
+        survey_count = raw["survey_count"]
+        survey_avg = raw["survey_avg"]
+
+        summary = PublicStatisticsSummary(
+            total_aspirasi=total_aspirasi,
+            menunggu_verifikasi=menunggu_verifikasi,
+            sedang_diproses=sedang_diproses,
+            selesai=selesai,
+            ditolak=ditolak,
+            tingkat_penyelesaian_persen=completion_rate,
+            rata_rata_penyelesaian_hari=raw["avg_days"],
+            survei_total_responden=survey_count,
+            survei_rata_rata_bintang=survey_avg,
+            survei_status="Tersedia" if survey_count > 0 else "Belum Tersedia",
+        )
+
+        def _pct(part: int) -> float:
+            return round((part / total_aspirasi) * 100.0, 1) if total_aspirasi > 0 else 0.0
+
+        by_category = [
+            PublicCategoryStatItem(
+                kategori_id=r["kategori_id"],
+                kategori_nama=str(r["kategori_nama"]),
+                total=int(r["total"] or 0),
+                selesai=int(r["selesai"] or 0),
+                persentase=_pct(int(r["total"] or 0)),
+            )
+            for r in raw["category_rows"]
+        ]
+
+        ordered_status_labels = (
+            "Menunggu Verifikasi",
+            "Diverifikasi",
+            "Dalam Penanganan",
+            "Menunggu Tindak Lanjut",
+            "Selesai",
+            "Ditolak",
+        )
+        by_status = [
+            PublicStatusStatItem(
+                status_publik=label,
+                total=status_counts.get(label, 0),
+                persentase=_pct(status_counts.get(label, 0)),
+            )
+            for label in ordered_status_labels
+            if status_counts.get(label, 0) > 0
+        ]
+
+        by_location = [
+            PublicLocationStatItem(
+                lokasi_label=str(r["lokasi_label"]),
+                total=int(r["total"] or 0),
+                persentase=_pct(int(r["total"] or 0)),
+            )
+            for r in raw["location_rows"]
+        ]
+
+        monthly_trends = [
+            PublicMonthlyTrendItem(
+                bulan=ym,
+                label=format_month_label_id(ym),
+                total_masuk=raw["inflow_map"].get(ym, 0),
+                total_selesai=raw["done_map"].get(ym, 0),
+            )
+            for ym in month_keys
+        ]
+
+        return PublicStatisticsResponse(
+            period=period_key,
+            summary=summary,
+            by_category=by_category,
+            by_status=by_status,
+            by_location=by_location,
+            monthly_trends=monthly_trends,
         )

@@ -235,7 +235,7 @@ class PublicFeedItemResponse(BaseModel):
 class PublicFeedListResponse(BaseModel):
     """Paginated published aspirations feed showing Commission I workflow tracking only."""
 
-    items: List[PublicFeedItemResponse] = Field(default_factory=list)
+    data: List[PublicFeedItemResponse] = Field(default_factory=list)
     meta: PaginationMeta
 
 
@@ -267,7 +267,7 @@ class MyAspirationSummaryResponse(BaseModel):
 class MyAspirationListResponse(BaseModel):
     """Paginated permanent history list for GET /api/v1/my/aspirations."""
 
-    items: List[MyAspirationSummaryResponse] = Field(default_factory=list)
+    data: List[MyAspirationSummaryResponse] = Field(default_factory=list)
     meta: PaginationMeta
 
 
@@ -297,3 +297,119 @@ class MyAspirationDetailResponse(BaseModel):
     can_submit_survey: bool = False
     created_at: datetime
     updated_at: datetime
+
+
+# ===========================================================================
+# 5. Public Satisfaction Survey & Aggregate Transparency Statistics (Stage 7.3)
+# ===========================================================================
+
+
+class PublicSurveyCreateRequest(BaseModel):
+    """Post-resolution satisfaction survey submission verified via owner session OR 2FA ticket+code."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    skor_bintang: int = Field(
+        ...,
+        ge=1,
+        le=5,
+        description="Skor kepuasan bintang antara 1 sampai 5",
+    )
+    ulasan: Optional[str] = Field(
+        default=None,
+        max_length=2000,
+        description="Ulasan atau komentar opsional pasca-penyelesaian (maks. 2000 karakter)",
+    )
+    kode_akses: Optional[str] = Field(
+        default=None,
+        min_length=6,
+        max_length=128,
+        description="Kode akses rahasia (wajib untuk pelapor tanpa login atau verifikasi 2FA)",
+    )
+
+    @field_validator("ulasan", mode="before")
+    @classmethod
+    def clean_ulasan(cls, value: Optional[str]) -> Optional[str]:
+        if isinstance(value, str):
+            return _strip_optional(value)
+        return value
+
+    @field_validator("kode_akses", mode="before")
+    @classmethod
+    def clean_access_code(cls, value: Optional[str]) -> Optional[str]:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
+
+
+class PublicSurveyResponse(BaseModel):
+    """Sanitized confirmation payload after a satisfaction survey is recorded."""
+
+    id: int
+    kode_pelacakan: str
+    skor_bintang: int
+    survey_submitted: bool = True
+    created_at: datetime
+    message: str = "Terima kasih, survei kepuasan Anda berhasil disimpan."
+
+
+class PublicStatisticsSummary(BaseModel):
+    """Aggregate public transparency KPIs (strictly zero PII & zero internal notes)."""
+
+    total_aspirasi: int = 0
+    menunggu_verifikasi: int = 0
+    sedang_diproses: int = 0
+    selesai: int = 0
+    ditolak: int = 0
+    tingkat_penyelesaian_persen: float = 0.0
+    rata_rata_penyelesaian_hari: Optional[float] = None
+    survei_total_responden: int = 0
+    survei_rata_rata_bintang: Optional[float] = None
+    survei_status: str = "Belum Tersedia"
+
+
+class PublicCategoryStatItem(BaseModel):
+    """Aggregate public aspiration count by category."""
+
+    kategori_id: Optional[int] = None
+    kategori_nama: str
+    total: int
+    selesai: int
+    persentase: float
+
+
+class PublicStatusStatItem(BaseModel):
+    """Aggregate public aspiration count by public-mapped status."""
+
+    status_publik: str
+    total: int
+    persentase: float
+
+
+class PublicLocationStatItem(BaseModel):
+    """Aggregate public aspiration count grouped strictly by registered building or generic bucket."""
+
+    lokasi_label: str
+    total: int
+    persentase: float
+
+
+class PublicMonthlyTrendItem(BaseModel):
+    """Aggregate monthly UTC inflow and completion count."""
+
+    bulan: str
+    label: str
+    total_masuk: int
+    total_selesai: int
+
+
+class PublicStatisticsResponse(BaseModel):
+    """Response payload for GET /api/v1/public/aspirations/statistics."""
+
+    period: str
+    summary: PublicStatisticsSummary
+    by_category: List[PublicCategoryStatItem] = Field(default_factory=list)
+    by_status: List[PublicStatusStatItem] = Field(default_factory=list)
+    by_location: List[PublicLocationStatItem] = Field(default_factory=list)
+    monthly_trends: List[PublicMonthlyTrendItem] = Field(default_factory=list)
