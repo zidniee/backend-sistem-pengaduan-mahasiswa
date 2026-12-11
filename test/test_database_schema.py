@@ -46,12 +46,21 @@ def test_orm_metadata_contains_all_expected_tables() -> None:
     assert set(Base.metadata.tables.keys()) == EXPECTED_TABLES
 
 
-def test_prediksi_ml_has_no_confidence_columns() -> None:
-    """Linear SVM integration strictly forbids fabricated confidence/probability columns."""
+def test_prediksi_ml_calibrated_probability_columns_and_no_uncalibrated_scores() -> None:
+    """prediksi_ml stores calibrated `prob_*` columns (nullable) without uncalibrated confidence/score fields."""
     cols = {col.lower() for col in Base.metadata.tables["prediksi_ml"].columns.keys()}
-    forbidden_terms = ("confidence", "prob", "skor_kepercayaan", "score")
+    forbidden_terms = ("confidence", "skor_kepercayaan", "score")
     assert not any(term in col for col in cols for term in forbidden_terms)
-    assert {"prediksi_kategori_id", "prediksi_urgensi", "prediksi_unit_tujuan"}.issubset(cols)
+    assert {
+        "prediksi_kategori_id",
+        "prediksi_urgensi",
+        "prediksi_unit_tujuan",
+        "prob_kategori",
+        "prob_urgensi",
+        "prob_unit_tujuan",
+    }.issubset(cols)
+    for prob_col in ("prob_kategori", "prob_urgensi", "prob_unit_tujuan"):
+        assert Base.metadata.tables["prediksi_ml"].columns[prob_col].nullable is True
 
 
 def test_aspirasi_option_a_columns_and_indexes() -> None:

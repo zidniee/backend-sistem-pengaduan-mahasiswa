@@ -99,7 +99,7 @@ class CategoryService:
         )
 
 
-def _validate_student_email(raw_email: str) -> tuple[str, str]:
+def validate_student_email(raw_email: str) -> tuple[str, str]:
     """Validate `<nim>@student.ums.ac.id` format and return `(normalized_email, email_nim_local)`."""
     normalized = raw_email.strip().lower()
     match = _UMS_STUDENT_EMAIL_PATTERN.match(normalized)
@@ -111,7 +111,7 @@ def _validate_student_email(raw_email: str) -> tuple[str, str]:
     return normalized, match.group(1)
 
 
-def _validate_whatsapp(raw_wa: str) -> str:
+def validate_whatsapp(raw_wa: str) -> str:
     cleaned = raw_wa.strip()
     digits = "".join(ch for ch in cleaned if ch.isdigit())
     if not _WHATSAPP_PATTERN.match(cleaned) or len(digits) < 8:
@@ -122,7 +122,7 @@ def _validate_whatsapp(raw_wa: str) -> str:
     return cleaned
 
 
-def _validate_nim(raw_nim: str) -> str:
+def validate_nim(raw_nim: str) -> str:
     cleaned = raw_nim.strip()
     if not _NIM_PATTERN.match(cleaned):
         raise ValidationException(
@@ -130,6 +130,21 @@ def _validate_nim(raw_nim: str) -> str:
             code="VALIDATION_ERROR",
         )
     return cleaned
+
+
+def validate_incident_date(tanggal_kejadian: Optional[date]) -> None:
+    if tanggal_kejadian is not None:
+        today_wib = datetime.now(_WIB_TZ).date()
+        if tanggal_kejadian > today_wib:
+            raise ValidationException(
+                message="Tanggal kejadian tidak boleh melebihi tanggal hari ini.",
+                code="VALIDATION_ERROR",
+            )
+
+
+_validate_student_email = validate_student_email
+_validate_whatsapp = validate_whatsapp
+_validate_nim = validate_nim
 
 
 def _build_public_timeline(aspiration: Aspirasi) -> List[PublicTimelineItemResponse]:
@@ -175,34 +190,48 @@ class AspirationService:
         return "pending"
 
     @staticmethod
-    async def _validate_and_resolve_location(
+    async def validate_and_resolve_location(
         session: AsyncSession,
-        payload: PublicAspirationCreateRequest,
+        *,
+        lokasi_id: Optional[int],
+        lokasi_lainnya: Optional[str],
     ) -> tuple[Optional[int], Optional[str]]:
-        if payload.lokasi_id is not None and payload.lokasi_lainnya is not None:
+        if lokasi_id is not None and lokasi_lainnya is not None:
             raise ValidationException(
                 message="Pilih salah satu: lokasi terdaftar atau lokasi lainnya, tidak boleh keduanya.",
                 code="INVALID_LOCATION_COMBINATION",
             )
-        if payload.lokasi_id is not None:
-            lokasi = await MasterLookupRepository.get_active_lokasi(session, payload.lokasi_id)
+        if lokasi_id is not None:
+            lokasi = await MasterLookupRepository.get_active_lokasi(session, lokasi_id)
             if lokasi is None:
                 raise NotFoundException(
                     message="Lokasi kejadian terdaftar tidak ditemukan atau tidak aktif.",
                     code="LOCATION_NOT_FOUND",
                 )
             return lokasi.id, None
-        if payload.lokasi_lainnya is not None:
-            if len(payload.lokasi_lainnya) < 3:
+        if lokasi_lainnya is not None:
+            if len(lokasi_lainnya) < 3:
                 raise ValidationException(
                     message="Lokasi lainnya minimal 3 karakter.",
                     code="VALIDATION_ERROR",
                 )
-            return None, payload.lokasi_lainnya
+            return None, lokasi_lainnya
         return None, None
 
+    @classmethod
+    async def _validate_and_resolve_location(
+        cls,
+        session: AsyncSession,
+        payload: PublicAspirationCreateRequest,
+    ) -> tuple[Optional[int], Optional[str]]:
+        return await cls.validate_and_resolve_location(
+            session,
+            lokasi_id=payload.lokasi_id,
+            lokasi_lainnya=payload.lokasi_lainnya,
+        )
+
     @staticmethod
-    async def _validate_and_resolve_faculty_prodi(
+    async def validate_and_resolve_faculty_prodi(
         session: AsyncSession,
         *,
         fakultas_id: Optional[int],
@@ -247,6 +276,20 @@ class AspirationService:
                 resolved_fakultas_id = parent_fak.id
 
         return resolved_fakultas_id, resolved_prodi_id
+
+    @classmethod
+    async def _validate_and_resolve_faculty_prodi(
+        cls,
+        session: AsyncSession,
+        *,
+        fakultas_id: Optional[int],
+        program_studi_id: Optional[int],
+    ) -> tuple[Optional[int], Optional[int]]:
+        return await cls.validate_and_resolve_faculty_prodi(
+            session,
+            fakultas_id=fakultas_id,
+            program_studi_id=program_studi_id,
+        )
 
     @classmethod
     async def _resolve_identity_fields(
@@ -378,13 +421,7 @@ class AspirationService:
         await captcha_verifier.verify(payload.captcha_token, remote_ip=client_ip)
 
         # 2. Validate incident date (optional; must not be in the future)
-        if payload.tanggal_kejadian is not None:
-            today_wib = datetime.now(_WIB_TZ).date()
-            if payload.tanggal_kejadian > today_wib:
-                raise ValidationException(
-                    message="Tanggal kejadian tidak boleh melebihi tanggal hari ini.",
-                    code="VALIDATION_ERROR",
-                )
+        validate_incident_date(payload.tanggal_kejadian)
 
         # 3. Validate 3-option location & 3 identity models
         lokasi_id, lokasi_lainnya = await cls._validate_and_resolve_location(session, payload)
@@ -490,39 +527,69 @@ class AspirationService:
             cleanup_private_attachment(written_attachment_path)
             raise
 
+        # Snapshot committed fields before post-commit ML transaction so rollback on ML failure
+        # can never trigger lazy-reload MissingGreenlet errors or affect the saved aspiration.
+        saved_id = int(saved_aspiration.id)
+        saved_kode_pelacakan = saved_aspiration.kode_pelacakan
+        saved_status = saved_aspiration.status.value
+        saved_status_verifikasi = saved_aspiration.status_verifikasi.value
+        saved_is_anonymous = saved_aspiration.is_anonymous
+        saved_is_publik = bool(saved_aspiration.is_publik)
+        saved_created_at = saved_aspiration.created_at
+        saved_judul = saved_aspiration.judul
+        saved_isi = saved_aspiration.isi
+
         # Log strictly non-sensitive metadata (NEVER log PII, content, kode_akses, or captcha_token)
         logger.info(
             "Aspiration submitted successfully (aspiration_id=%d, mode=%s, has_account=%s, has_attachment=%s)",
-            saved_aspiration.id,
+            saved_id,
             saved_aspiration.mode_identitas.value,
             saved_aspiration.pelapor_id is not None,
             prepared_attachment is not None,
         )
 
-        # 7. Run isolated post-commit downstream hook (failure NEVER rolls back saved aspiration)
-        ml_status = "pending"
+        # 7. Run isolated post-commit ML classification (failure NEVER rolls back saved aspiration)
+        ml_status = "gagal"
         try:
-            ml_status = await cls._run_post_submit_hook(saved_aspiration.id)
+            hook_status = await cls._run_post_submit_hook(saved_id)
+            if hook_status == "pending":
+                from app.modules.classification.services.classification_service import (
+                    ClassificationService,
+                )
+
+                prediction_row = await ClassificationService.classify_after_submit(
+                    session,
+                    aspiration_id=saved_id,
+                    judul=saved_judul,
+                    isi=saved_isi,
+                )
+                ml_status = prediction_row.status_inferensi.value
+            else:
+                ml_status = hook_status
         except Exception as exc:
+            try:
+                await session.rollback()
+            except Exception:
+                pass
             ml_status = "deferred"
             logger.error(
                 "Post-submit downstream processing failed after DB commit (aspiration_id=%d, exc_type=%s)",
-                saved_aspiration.id,
+                saved_id,
                 type(exc).__name__,
             )
 
         return PublicAspirationCreateResponse(
-            id=saved_aspiration.id,
-            kode_pelacakan=saved_aspiration.kode_pelacakan,
+            id=saved_id,
+            kode_pelacakan=saved_kode_pelacakan,
             kode_akses=raw_access_code,
             kode_akses_notice=_KODE_AKSES_NOTICE if raw_access_code is not None else None,
-            status=saved_aspiration.status.value,
-            status_verifikasi=saved_aspiration.status_verifikasi.value,
-            is_anonymous=saved_aspiration.is_anonymous,
-            is_publik=saved_aspiration.is_publik,
+            status=saved_status,
+            status_verifikasi=saved_status_verifikasi,
+            is_anonymous=saved_is_anonymous,
+            is_publik=saved_is_publik,
             ml_status=ml_status,
             lampiran_count=1 if prepared_attachment is not None else 0,
-            created_at=saved_aspiration.created_at,
+            created_at=saved_created_at,
             message="Aspirasi berhasil dikirim.",
         )
 

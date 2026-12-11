@@ -13,6 +13,7 @@ from app.core.logging import get_logger, setup_logging
 from app.core.security import hash_password
 import app.models.session as db_session
 from app.modules.aspirations.models import Kategori
+from app.modules.classification.ml.constants import CANONICAL_CATEGORIES
 from app.modules.rbac.models import Permission, Role, RolePermission
 from app.modules.rbac.policies import (
     DEFAULT_ROLE_PERMISSION_MATRIX,
@@ -93,38 +94,19 @@ class SeedResult:
     role_permissions_skipped: int = 0
 
 
-# Canonical 6 categories aligned with frontend SYSTEM_CATEGORIES & chartPalette
-DEFAULT_CATEGORIES: tuple[CategorySeedSpec, ...] = (
-    CategorySeedSpec(
-        nama="Fasilitas Kampus",
-        deskripsi="Kerusakan fasilitas fisik, ruang kuliah, AC, proyektor, listrik, dan prasarana kampus.",
-        target_sla_hari=5,
-    ),
-    CategorySeedSpec(
-        nama="Finansial & UKT",
-        deskripsi="Banding UKT, cicilan pembayaran, keringanan biaya kuliah, dan informasi beasiswa.",
-        target_sla_hari=7,
-    ),
-    CategorySeedSpec(
-        nama="Akademik & KRS",
-        deskripsi="Kendala KRS, jadwal kuliah/ujian, transparansi penilaian, dan bimbingan akademik.",
-        target_sla_hari=3,
-    ),
-    CategorySeedSpec(
-        nama="Keamanan Kampus",
-        deskripsi="Keamanan lingkungan kampus, penerangan area parkir, ketertiban, dan pencegahan pelanggaran etika/PPKS.",
-        target_sla_hari=2,
-    ),
-    CategorySeedSpec(
-        nama="Kebijakan Ormawa",
-        deskripsi="Kebijakan organisasi kemahasiswaan, perizinan kegiatan, dan tata kelola ruang sekretariat.",
-        target_sla_hari=5,
-    ),
-    CategorySeedSpec(
-        nama="Layanan Daring & SIA",
-        deskripsi="Gangguan sistem informasi akademik, portal MyKRS, jaringan Wi-Fi kampus, dan layanan digital.",
-        target_sla_hari=3,
-    ),
+# Canonical 9 categories aligned with final Linear SVM + TF-IDF dataset & artifact
+DEFAULT_CATEGORIES: tuple[CategorySeedSpec, ...] = tuple(
+    CategorySeedSpec(nama=nama, deskripsi=deskripsi, target_sla_hari=sla)
+    for nama, deskripsi, sla in CANONICAL_CATEGORIES
+)
+
+LEGACY_SEED_CATEGORY_NAMES: tuple[str, ...] = (
+    "Fasilitas Kampus",
+    "Finansial & UKT",
+    "Akademik & KRS",
+    "Keamanan Kampus",
+    "Kebijakan Ormawa",
+    "Layanan Daring & SIA",
 )
 
 
@@ -193,7 +175,11 @@ def build_test_user_specs() -> tuple[TestUserSeedSpec, ...]:
                 jabatan="Ketua Komisi I — Advokasi & Pengawasan",
                 fakultas="Fakultas Hukum",
                 prodi="Ilmu Hukum",
-                spesialisasi=["Fasilitas Kampus", "Kebijakan Ormawa", "Keamanan Kampus"],
+                spesialisasi=[
+                    "Fasilitas & Infrastruktur Kampus",
+                    "Kemahasiswaan, Beasiswa, & Talenta",
+                    "Kekerasan, Perundungan, & Diskriminasi",
+                ],
                 ketersediaan=KetersediaanPengurus.TERSEDIA,
                 kapasitas_maksimal=10,
             ),
@@ -209,7 +195,10 @@ def build_test_user_specs() -> tuple[TestUserSeedSpec, ...]:
                 jabatan="Sekretaris Komisi I — Bidang Fasilitas & Sarpras",
                 fakultas="FKIP UMS",
                 prodi="Pendidikan Guru Sekolah Dasar",
-                spesialisasi=["Fasilitas Kampus", "Keamanan Kampus"],
+                spesialisasi=[
+                    "Fasilitas & Infrastruktur Kampus",
+                    "Kekerasan, Perundungan, & Diskriminasi",
+                ],
                 ketersediaan=KetersediaanPengurus.TERSEDIA,
                 kapasitas_maksimal=8,
             ),
@@ -229,17 +218,26 @@ async def seed_categories(
     session: AsyncSession,
     categories: Sequence[CategorySeedSpec] = DEFAULT_CATEGORIES,
 ) -> tuple[int, int]:
-    """Idempotently insert master categories without overwriting existing records."""
+    """Idempotently insert master categories and deactivate legacy 6-class seed rows if present."""
     names = [cat.nama for cat in categories]
     existing_rows = await session.execute(
-        select(Kategori.nama).where(Kategori.nama.in_(names))
+        select(Kategori).where(Kategori.nama.in_([*names, *LEGACY_SEED_CATEGORY_NAMES]))
     )
-    existing_names = {row[0] for row in existing_rows.all()}
+    existing_by_name = {row.nama: row for row in existing_rows.scalars().all()}
+
+    for legacy_name in LEGACY_SEED_CATEGORY_NAMES:
+        legacy_row = existing_by_name.get(legacy_name)
+        if legacy_row is not None and legacy_row.is_active:
+            legacy_row.is_active = False
 
     created = 0
     skipped = 0
     for spec in categories:
-        if spec.nama in existing_names:
+        existing_row = existing_by_name.get(spec.nama)
+        if existing_row is not None:
+            if not existing_row.is_active or existing_row.deleted_at is not None:
+                existing_row.is_active = spec.is_active
+                existing_row.deleted_at = None
             skipped += 1
             continue
         session.add(

@@ -23,6 +23,8 @@ from app.models.registry import register_all_models
 from app.models.session import engine
 from app.modules.aspirations import aspirations_router
 from app.modules.auth import auth_router
+from app.modules.classification import classification_router, default_model_registry
+from app.modules.dashboard import dashboard_router
 from app.modules.master import master_router
 from app.modules.users import users_router
 from app.modules.workflow import workflow_router
@@ -118,6 +120,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     validate_security_config()
     default_rate_limiter.configure_from_settings()
     settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    default_model_registry.load_from_settings()
     logger.info(
         "Application startup complete (env=%s, api_prefix=%s)",
         settings.APP_ENV,
@@ -126,6 +129,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        default_model_registry.unload()
         await default_rate_limiter.aclose()
         await engine.dispose()
         logger.info("Application shutdown complete; database engine disposed")
@@ -136,7 +140,9 @@ def _build_api_v1_router() -> APIRouter:
     api_router.include_router(v1_health_router)
     api_router.include_router(aspirations_router)
     api_router.include_router(master_router)
+    api_router.include_router(dashboard_router)
     api_router.include_router(workflow_router)
+    api_router.include_router(classification_router)
     api_router.include_router(auth_router)
     api_router.include_router(users_router)
     return api_router

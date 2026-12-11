@@ -38,6 +38,21 @@ class CategoryListResponse(BaseModel):
     )
 
 
+class TargetUnitResponse(BaseModel):
+    """Canonical target unit metadata item for classification/routing reference."""
+
+    nama: str = Field(..., description="Nama resmi biro/lembaga/unit tujuan UMS")
+
+
+class TargetUnitListResponse(BaseModel):
+    """Direct domain payload for GET /api/v1/meta/target-units."""
+
+    target_units: List[TargetUnitResponse] = Field(
+        default_factory=list,
+        description="Daftar 13 unit tujuan kanonik sesuai model klasifikasi",
+    )
+
+
 # ===========================================================================
 # 2. Public Aspiration Submission Schemas (Phase 2.2.0 Wave 4.2)
 # ===========================================================================

@@ -344,7 +344,7 @@ Audit terhadap `pengguna` dan `profil_pengurus` ([users/models.py](../app/module
 
 ### 7.1 Verifikasi Kecukupan Struktur Aktual (`prediksi_ml` & `riwayat_validasi_klasifikasi`)
 Audit kode pada [app/modules/classification/models.py](../app/modules/classification/models.py) memastikan fondasi skema ML sudah sangat kuat:
-1. **Linear SVM + TF-IDF & 3 Output Diskret Tanpa Confidence Score (`D-09`):** `prediksi_ml` hanya menyimpan `prediksi_kategori_id`, `prediksi_urgensi`, `prediksi_unit_tujuan`, `status_inferensi`, `status_validasi`, dan `model_version`. Terverifikasi **`0` kolom confidence/probabilitas** (dijaga ketat oleh `test_prediksi_ml_has_no_confidence_columns`).
+1. **Linear SVM + TF-IDF Terkalibrasi & 3 Output Klasifikasi (`D-09` Diperbarui):** `prediksi_ml` menyimpan `prediksi_kategori_id`, `prediksi_urgensi`, `prediksi_unit_tujuan`, serta 3 kolom probabilitas terkalibrasi nullable (`prob_kategori`, `prob_urgensi`, `prob_unit_tujuan` `DECIMAL(5,4)` dari `CalibratedClassifierCV(LinearSVC, method='sigmoid')`, ditambah lewat revisi `1a2b3c4d5e07`), `status_inferensi`, `status_validasi`, `model_version`, dan `pesan_error_ringkas`. Tidak ada skor `decision_function` mentah.
 2. **Pemisahan Prediksi Awal vs Validasi Petugas (HITL):**
    - `prediksi_ml` (1:1 per `aspirasi_id`, `uq_prediksi_ml_aspirasi`) menyimpan hasil inferensi model secara terpisah dari keputusan operasional di `aspirasi`.
    - `riwayat_validasi_klasifikasi` (`1:N` per `aspirasi_id`) mencatat audit trail lengkap (`keputusan = approved|corrected`, `awal_*` vs `final_*`, `pengguna_id`, `catatan`) tanpa pernah menghapus atau menimpa riwayat koreksi sebelumnya.

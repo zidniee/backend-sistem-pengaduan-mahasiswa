@@ -145,7 +145,7 @@ Sistem mendukung tepat **3 model pengiriman** dengan perilaku identitas dan pela
 - Anggota Komisi I (`anggota`), Mahasiswa (`mahasiswa`), maupun role lain **tidak otomatis** memiliki hak mengelola master data formulir tanpa permission eksplisit.
 - **Kedudukan Peran `super_admin` (`DECIDED` pemisahan · `OPEN` rincian tugas tambahan):**
   - `super_admin` tetap dipertahankan sebagai role tersendiri dalam sistem (terpisah dari operasional Komisi I dan tidak memiliki izin operasional Komisi I).
-  - `super_admin` **bukan** pengelola otomatis master data formulir aspirasi. Rincian kewenangan tambahan `super_admin` di luar `user.manage` tetap berstatus **`OPEN` / belum ditentukan** (tidak boleh dikarang).
+  - `super_admin` **bukan** pengelola otomatis master data formulir aspirasi maupun akses dashboard Komisi I (`dashboard.view` ditegakkan eksplisit via `role_permissions` tanpa *bypass* `super_admin`). Rincian kewenangan tambahan `super_admin` di luar `user.manage` tetap berstatus **`OPEN` / belum ditentukan** (tidak boleh dikarang).
 - **Kebijakan Data Awal (`DECIDED`):**
   - Tabel master operasional **`fakultas`**, **`program_studi`**, dan **`lokasi_kejadian`** dibiarkan **kosong pada awal deployment** agar diisi, ditambah, diubah, dan dinonaktifkan langsung oleh **Ketua Komisi I (`koordinator`)**.
   - Khusus untuk **pengujian otomatis (`test/`)**, diperbolehkan menyisipkan fixture data uji realistis sesuai lingkungan UMS pada database testing terisolasi (`db_pengaduan_aspirasi_pytest`).
@@ -203,18 +203,18 @@ Backend wajib menolak kombinasi tidak sah (mis. `lokasi_id` dan `lokasi_lainnya`
 
 ## 7. Klasifikasi Machine Learning (Linear SVM + TF-IDF)
 
-**Status: `DECIDED` (konsep proses) · `PROPOSED` (strategi teknis) · `OPEN` (dataset & label final)**
+**Status: `DECIDED` (terintegrasi dengan artifact final `app/modules/classification/artifacts/model_result/pipeline_aspirasi_ums.joblib`)**
 
-1. **Tiga Keluaran Diskret (`DECIDED`):** Model Linear SVM + TF-IDF dengan preprocessing teks bahasa Indonesia menghasilkan 3 rekomendasi awal: **Kategori**, **Prioritas (`urgensi`)**, dan **Unit Tujuan** — **tanpa skor confidence atau probabilitas** (kolom `prediksi_ml` di DB sudah terverifikasi bebas kolom confidence).
+1. **Tiga Keluaran + Probabilitas Terkalibrasi (`DECIDED`):** Pipeline `TfidfVectorizer` + `MultiOutputClassifier(CalibratedClassifierCV(cv=3, estimator=LinearSVC, method='sigmoid'))` menghasilkan 3 rekomendasi awal (**9 Kategori**, **4 Tingkat Urgensi**, dan **13 Unit Tujuan** sesuai label final dataset) beserta skor probabilitas terkalibrasi (`prob_kategori`, `prob_urgensi`, `prob_unit_tujuan`) yang disimpan pada `prediksi_ml` untuk tinjauan internal pengurus. Nilai `decision_function` mentah tetap dilarang dijadikan persentase, dan data prediksi/probabilitas tidak dibuka ke endpoint publik.
 2. **Alur Pemrosesan & Pemisahan Prediksi vs Validasi (`DECIDED`):**
    - Aspirasi divalidasi dan disimpan ke database **lebih dulu** sebelum inferensi ML dijalankan.
    - Hasil prediksi awal disimpan secara *immutable* pada tabel `prediksi_ml` (`status_validasi = pending`).
    - Verifikasi/koreksi oleh Ketua Komisi I menyimpan keputusan akhir pada `aspirasi` dan mencatat diff audit (`awal_*` vs `final_*`) pada `riwayat_validasi_klasifikasi` **tanpa pernah menghapus prediksi awal**.
 3. **Penanganan Kegagalan ML (`DECIDED`):**
    - Kegagalan inferensi atau ketiadaan artefak `.joblib` **tidak boleh** menggagalkan penyimpanan aspirasi.
-   - `prediksi_ml` mencatat `status_inferensi = 'gagal'` (dengan `prediksi_kategori_id`, `prediksi_urgensi`, `prediksi_unit_tujuan` bernilai `NULL` — **dilarang mengarang hasil fallback**).
-   - Sistem menyediakan mekanisme **pemrosesan ulang (*retry* / reklasifikasi)** (`PROPOSED`: `POST /api/v1/dashboard/aspirations/{id}/reclassify`) dan petugas tetap dapat mengklasifikasikan secara manual.
-4. **Penyelarasan Konfigurasi Teknis (`PROPOSED`):** Path artefak pada [app/core/config.py](../app/core/config.py#L174-L177) (`models/*.joblib`) diselaraskan dengan direktori `ml/` pada Tahap 4.
+   - `prediksi_ml` mencatat `status_inferensi = 'gagal'` (dengan `prediksi_kategori_id`, `prediksi_urgensi`, `prediksi_unit_tujuan`, serta `prob_*` bernilai `NULL` — **dilarang mengarang hasil fallback**).
+   - Sistem menyediakan mekanisme **pemrosesan ulang (*retry* / reklasifikasi)** (`POST /api/v1/dashboard/aspirations/{id}/reclassify`) dan petugas tetap dapat mengklasifikasikan secara manual.
+4. **Penyelarasan Konfigurasi Teknis (`Implemented`):** Konfigurasi pada [app/core/config.py](../app/core/config.py) (`ML_PIPELINE_PATH`) menunjuk `app/modules/classification/artifacts/model_result/pipeline_aspirasi_ums.joblib` dengan `ML_ENABLE_TARGET_UNIT=True`.
 
 ---
 
@@ -250,6 +250,10 @@ Sistem mempertahankan arsitektur **Opsi A (Single Extended Entity)** dengan 2 en
 | `Ditindaklanjuti` ↔ `Menunggu Tanggapan` | Saling bolak-balik | `koordinator`, `anggota` (PIC) | Mencatat progres tindak lanjut atau eskalasi (eskalasi & ubah prioritas khusus `koordinator`). |
 | `Ditinjau` / `Ditindaklanjuti` / `Menunggu Tanggapan` | `Selesai` | **`koordinator` saja** | Wajib `hasil_akhir`; menetapkan `selesai_pada` (memicu hitungan `kode_akses_expires_at = selesai_pada + 30 hari` bagi non-login & mengaktifkan `can_submit_survey`). |
 | `Selesai` | `Ditindaklanjuti` (Re-open) | **`koordinator` saja** | Wajib catatan alasan pembukaan kembali pada `riwayat_status`. |
+
+### 8.1 Aturan Filter Waktu Dashboard & Pemisahan Data Tim (`DECIDED`)
+- **Evaluasi Zona Waktu & Filter Periode:** Seluruh filter periode (`period`: `all | YYYY | YYYY-MM`) dan rentang tanggal (`date_from`/`date_to`) pada `GET /api/v1/dashboard/summary` serta `GET /api/v1/dashboard/team` dievaluasi pada zona waktu **UTC**. Kombinasi `period != all` dengan `date_from`/`date_to` ditolak dengan `400 INVALID_FILTER_COMBINATION`.
+- **Akurasi Agregasi Tim & SLA:** Penugasan aktif dihitung dari `penanggung_jawab_id` terkini (tidak pernah dari histori lama `riwayat_penugasan`), kasus `Selesai` tidak dihitung sebagai kasus aktif, dan SLA breach mengikuti `(status != 'Selesai' AND tenggat_sla < NOW_UTC) OR (status = 'Selesai' AND selesai_pada > tenggat_sla)`. Dashboard tidak memuat pemeringkatan kinerja subjektif maupun PII/catatan internal mahasiswa.
 
 ---
 
@@ -368,8 +372,8 @@ stateDiagram-v2
 5. **`P-05`:** Kewajiban `REDIS_URL` pada `APP_ENV=production` di `validate_security_config()`, penyelarasan path `ml/*.joblib`, dan desain endpoint reklasifikasi ML.
 
 ### 11.2 Ringkasan Item `OPEN` (Tidak Menghalangi Tahap 2–3, Diisi di Tahap Berikutnya)
-1. **`O-01` (`OPEN-02`):** Daftar final isi tabel `kategori` & dataset training model Linear SVM (menunggu penentuan pemilik proyek).
-2. **`O-02`:** Daftar final isi `unit_tujuan` UMS (menunggu penyusunan pemilik proyek & pembangunan ML).
+1. **`O-01` (Terselesaikan — Integrasi ML):** 9 kategori final diselaraskan sesuai artifact & dataset (`app/modules/classification/artifacts/model_result/pipeline_aspirasi_ums.joblib`) melalui migrasi [1a2b3c4d5e07](../alembic/versions/1a2b3c4d5e07_sync_ml_categories_and_calibrated_probs.py) dan [seed.py](../app/models/seed.py).
+2. **`O-02` (Terselesaikan — 13 Unit Tujuan):** 13 label unit tujuan kanonik diaktifkan (`ML_ENABLE_TARGET_UNIT=True`) pada kolom `VARCHAR(150)` eksisting + validasi kanonik dan `GET /api/v1/meta/target-units`.
 3. **`O-03`:** Kebijakan pemulihan / kirim ulang kode akses rahasia bagi pelapor tanpa login yang menyertakan email sebelum batas 30 hari pasca-`Selesai`.
 4. **`O-04` (Rincian Tugas Tambahan `super_admin`):** Peran `super_admin` dipertahankan terpisah dari operasional Komisi I dan tidak otomatis mengelola master data formulir aspirasi; rincian kewenangan tambahan di luar `user.manage` tetap belum ditentukan (`OPEN`).
 *(Catatan: Isi data operasional `fakultas`, `program_studi`, dan `lokasi_kejadian` tidak lagi menjadi blocker karena telah diputuskan `DECIDED` dikosongkan pada awal sistem untuk diisi langsung oleh Ketua Komisi I (`koordinator`), sementara pengujian otomatis memakai fixture data UMS.)*

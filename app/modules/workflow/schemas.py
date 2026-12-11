@@ -5,6 +5,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.core.response import PaginationMeta
 from app.modules.aspirations.models import StatusAspirasi, StatusVerifikasi, UrgensiAspirasi
+from app.modules.classification.api.schemas import (
+    ClassificationValidationHistoryItem,
+    MlPredictionItem,
+)
 from app.modules.workflow.transitions import VerificationAction
 
 
@@ -92,6 +96,74 @@ class WorkflowAssignmentHistoryItem(BaseModel):
 # ===========================================================================
 
 
+class DashboardManualAspirationCreateRequest(BaseModel):
+    """Payload for POST /api/v1/dashboard/aspirations (manual intake entry by coordinator)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    judul: str = Field(..., min_length=8, max_length=255)
+    isi: str = Field(..., min_length=25, max_length=10000)
+    is_anonymous: bool = Field(default=False)
+    lokasi_id: Optional[int] = Field(default=None, ge=1)
+    lokasi_lainnya: Optional[str] = Field(default=None, max_length=200)
+    tanggal_kejadian: Optional[date] = Field(default=None)
+    nama_pelapor: Optional[str] = Field(default=None, max_length=150)
+    nim_pelapor: Optional[str] = Field(default=None, max_length=30)
+    email_pelapor: Optional[str] = Field(default=None, max_length=150)
+    whatsapp_pelapor: Optional[str] = Field(default=None, max_length=30)
+    fakultas_id: Optional[int] = Field(default=None, ge=1)
+    program_studi_id: Optional[int] = Field(default=None, ge=1)
+    kategori_id: Optional[int] = Field(default=None, ge=1)
+    urgensi: UrgensiAspirasi = Field(default=UrgensiAspirasi.SEDANG)
+    unit_tujuan: Optional[str] = Field(default=None, max_length=150)
+    status_verifikasi: StatusVerifikasi = Field(default=StatusVerifikasi.MENUNGGU_VERIFIKASI)
+    is_publik: bool = Field(default=False)
+    alasan_pembatasan_publik: Optional[str] = Field(default=None, max_length=255)
+    catatan: Optional[str] = Field(default=None, max_length=2000)
+    tampil_publik: bool = Field(default=True)
+
+    @field_validator("judul")
+    @classmethod
+    def validate_judul(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 8:
+            raise ValueError("Judul aspirasi minimal 8 karakter.")
+        return cleaned
+
+    @field_validator("isi")
+    @classmethod
+    def validate_isi(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 25:
+            raise ValueError("Isi aspirasi minimal 25 karakter.")
+        return cleaned
+
+    @field_validator(
+        "lokasi_lainnya",
+        "nama_pelapor",
+        "nim_pelapor",
+        "email_pelapor",
+        "whatsapp_pelapor",
+        "unit_tujuan",
+        "alasan_pembatasan_publik",
+        "catatan",
+    )
+    @classmethod
+    def normalize_optional_strings(cls, value: Optional[str]) -> Optional[str]:
+        return _clean_optional_text(value)
+
+    @model_validator(mode="after")
+    def validate_manual_initial_status(self) -> "DashboardManualAspirationCreateRequest":
+        if self.status_verifikasi not in {
+            StatusVerifikasi.MENUNGGU_VERIFIKASI,
+            StatusVerifikasi.DITERIMA,
+        }:
+            raise ValueError(
+                "Status verifikasi awal pencatatan manual hanya boleh menunggu_verifikasi atau diterima."
+            )
+        return self
+
+
 class AspirationVerifyUpdateRequest(BaseModel):
     """Payload for PATCH /api/v1/dashboard/aspirations/{aspiration_id}.
 
@@ -133,12 +205,17 @@ class AspirationVerifyUpdateRequest(BaseModel):
         default=None,
         description="Penetapan urgensi opsional oleh Ketua Komisi I",
     )
+    unit_tujuan: Optional[str] = Field(
+        default=None,
+        max_length=150,
+        description="Penetapan unit tujuan opsional dari daftar 13 unit tujuan resmi",
+    )
     tampil_publik: bool = Field(
         default=True,
         description="Apakah entri riwayat status verifikasi tampil pada linimasa pelapor/publik",
     )
 
-    @field_validator("catatan", "alasan_penolakan", "alasan_pembatasan_publik")
+    @field_validator("catatan", "alasan_penolakan", "alasan_pembatasan_publik", "unit_tujuan")
     @classmethod
     def strip_optional_fields(cls, value: Optional[str]) -> Optional[str]:
         return _clean_optional_text(value)
@@ -172,6 +249,7 @@ class PromoteAspirationRequest(BaseModel):
 
     kategori_id: Optional[int] = Field(default=None, ge=1)
     urgensi: Optional[UrgensiAspirasi] = Field(default=None)
+    unit_tujuan: Optional[str] = Field(default=None, max_length=150)
     tenggat_sla_hari: Optional[int] = Field(
         default=None,
         ge=1,
@@ -201,7 +279,7 @@ class PromoteAspirationRequest(BaseModel):
     alasan_pembatasan_publik: Optional[str] = Field(default=None, max_length=255)
     tampil_publik: bool = Field(default=True)
 
-    @field_validator("catatan", "catatan_penugasan", "alasan_pembatasan_publik")
+    @field_validator("catatan", "catatan_penugasan", "alasan_pembatasan_publik", "unit_tujuan")
     @classmethod
     def strip_optional_fields(cls, value: Optional[str]) -> Optional[str]:
         return _clean_optional_text(value)
@@ -276,6 +354,7 @@ class UpdateCaseRequest(BaseModel):
     dieskalasi: Optional[bool] = Field(default=None)
     tujuan_eskalasi: Optional[str] = Field(default=None, max_length=150)
     kategori_id: Optional[int] = Field(default=None, ge=1)
+    unit_tujuan: Optional[str] = Field(default=None, max_length=150)
     is_publik: Optional[bool] = Field(default=None)
     alasan_pembatasan_publik: Optional[str] = Field(default=None, max_length=255)
 
@@ -284,6 +363,7 @@ class UpdateCaseRequest(BaseModel):
         "aksi_label",
         "hasil_akhir",
         "tujuan_eskalasi",
+        "unit_tujuan",
         "alasan_pembatasan_publik",
     )
     @classmethod
@@ -323,6 +403,7 @@ class DashboardAspirationListItem(BaseModel):
     judul: str
     kategori_id: Optional[int] = None
     kategori_nama: Optional[str] = None
+    unit_tujuan: Optional[str] = None
     status_verifikasi: str
     status: str
     status_publik: str
@@ -359,6 +440,7 @@ class DashboardAspirationDetailItem(BaseModel):
     alasan_pembatasan_publik: Optional[str] = None
     kategori_id: Optional[int] = None
     kategori_nama: Optional[str] = None
+    unit_tujuan: Optional[str] = None
     fakultas_id: Optional[int] = None
     fakultas_nama: Optional[str] = None
     program_studi_id: Optional[int] = None
@@ -398,14 +480,21 @@ class DashboardAspirationDetailResponse(BaseModel):
     item: DashboardAspirationDetailItem
     riwayat_status: List[WorkflowStatusHistoryItem]
     riwayat_penugasan: List[WorkflowAssignmentHistoryItem]
+    prediksi_ml_terbaru: Optional[MlPredictionItem] = None
+    riwayat_prediksi_ml: List[MlPredictionItem] = Field(default_factory=list)
+    riwayat_validasi_klasifikasi: List[ClassificationValidationHistoryItem] = Field(
+        default_factory=list
+    )
 
 
 class DashboardAspirationMutationResponse(BaseModel):
-    """Response for verification, promotion, and case update mutations."""
+    """Response for manual entry, verification, promotion, and case update mutations."""
 
     item: DashboardAspirationDetailItem
     riwayat_status: List[WorkflowStatusHistoryItem]
     riwayat_penugasan: List[WorkflowAssignmentHistoryItem]
+    prediksi_ml_terbaru: Optional[MlPredictionItem] = None
+    ml_status: Optional[str] = None
     message: str
 
 
@@ -427,6 +516,22 @@ class AssignCasePicResponse(BaseModel):
     message: str
 
 
+class CaseTimelineEventItem(BaseModel):
+    """Unified chronological audit timeline item merging status & PIC assignment events."""
+
+    event_id: str
+    jenis_aktivitas: str
+    aksi_label: str
+    aktor: Optional[StaffActorSummary] = None
+    waktu: datetime
+    status_sebelum: Optional[str] = None
+    status_sesudah: Optional[str] = None
+    pic_sebelumnya: Optional[StaffActorSummary] = None
+    pic_baru: Optional[StaffActorSummary] = None
+    catatan: Optional[str] = None
+    tampil_publik: bool
+
+
 class CaseHistoryResponse(BaseModel):
     """Response for GET /api/v1/dashboard/cases/{case_id}/history."""
 
@@ -435,3 +540,4 @@ class CaseHistoryResponse(BaseModel):
     nomor_kasus: str
     riwayat_status: List[WorkflowStatusHistoryItem]
     riwayat_penugasan: List[WorkflowAssignmentHistoryItem]
+    timeline: List[CaseTimelineEventItem] = Field(default_factory=list)

@@ -1,5 +1,7 @@
-from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
 import math
+from pathlib import Path
 import secrets
 from typing import List, Optional, Tuple
 
@@ -18,6 +20,7 @@ from app.core.logging import get_logger
 from app.core.response import PaginationMeta
 from app.modules.aspirations.models import (
     Aspirasi,
+    ModeIdentitas,
     StatusAspirasi,
     StatusVerifikasi,
     UrgensiAspirasi,
@@ -26,6 +29,14 @@ from app.modules.aspirations.privacy import (
     AspirationPrivacyPolicy,
     map_public_status_and_progress,
 )
+from app.modules.aspirations.service import (
+    AspirationService,
+    validate_incident_date,
+    validate_nim,
+    validate_student_email,
+    validate_whatsapp,
+)
+from app.modules.classification.services.classification_service import ClassificationService
 from app.modules.rbac.constants import PermissionCode
 from app.modules.rbac.service import AuthorizationContext, RbacService
 from app.modules.users.models import KetersediaanPengurus, Pengguna, PeranPengguna
@@ -37,11 +48,13 @@ from app.modules.workflow.schemas import (
     AssignCasePicResponse,
     AttachmentMetadataSummary,
     CaseHistoryResponse,
+    CaseTimelineEventItem,
     DashboardAspirationDetailItem,
     DashboardAspirationDetailResponse,
     DashboardAspirationListItem,
     DashboardAspirationListResponse,
     DashboardAspirationMutationResponse,
+    DashboardManualAspirationCreateRequest,
     InternalReporterListSummary,
     PicWorkloadWarning,
     PromoteAspirationRequest,
@@ -65,6 +78,15 @@ _CASE_NUMBER_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _MAX_CASE_NUMBER_RETRIES = 8
 _VALID_SORT_ORDERS = frozenset({"asc", "desc"})
 _ALLOWED_PIC_ROLES = frozenset({PeranPengguna.ANGGOTA, PeranPengguna.KOORDINATOR})
+
+
+@dataclass(frozen=True)
+class ResolvedAttachmentDownload:
+    """Validated filesystem target and HTTP metadata for private attachment download."""
+
+    file_path: Path
+    filename: str
+    media_type: str
 
 
 class WorkflowService:
@@ -126,6 +148,32 @@ class WorkflowService:
         )
 
     @staticmethod
+    def _parse_date_range(
+        date_from: Optional[date],
+        date_to: Optional[date],
+        *,
+        label: str = "tanggal",
+    ) -> tuple[Optional[datetime], Optional[datetime]]:
+        if date_from is not None and date_to is not None and date_from > date_to:
+            raise BadRequestException(
+                message=f"Rentang filter {label} tidak valid (tanggal awal melebihi tanggal akhir).",
+                code="INVALID_DATE_RANGE",
+            )
+        start_dt = (
+            datetime.combine(date_from, time.min) if date_from is not None else None
+        )
+        end_dt = (
+            datetime.combine(date_to, time.max) if date_to is not None else None
+        )
+        return start_dt, end_dt
+
+    @staticmethod
+    def _parse_unit_filter(raw_unit: Optional[str]) -> Optional[str]:
+        if raw_unit is None or not raw_unit.strip() or raw_unit.strip().lower() == "all":
+            return None
+        return ClassificationService.validate_target_unit_value(raw_unit)
+
+    @staticmethod
     def _serialize_staff(user: Optional[Pengguna]) -> Optional[StaffActorSummary]:
         if user is None:
             return None
@@ -181,6 +229,107 @@ class WorkflowService:
             )
         return result
 
+    @staticmethod
+    def _classify_status_activity(
+        row: RiwayatStatus,
+        *,
+        prev_status: Optional[str],
+        prev_verif: Optional[str],
+    ) -> str:
+        label = (row.aksi_label or "").strip().lower()
+        cur_status = row.status.value
+        cur_verif = row.status_verifikasi
+
+        if prev_status == StatusAspirasi.SELESAI.value and cur_status == StatusAspirasi.DITINDAKLANJUTI.value:
+            return "reopened"
+        if cur_status == StatusAspirasi.SELESAI.value and prev_status != StatusAspirasi.SELESAI.value:
+            return "resolved"
+        if cur_verif == StatusVerifikasi.DITERUSKAN_KASUS.value and (
+            prev_verif != StatusVerifikasi.DITERUSKAN_KASUS.value or "dipromosikan" in label
+        ):
+            return "promoted"
+        if "eskalasi" in label:
+            return "escalated"
+        if "verifikasi" in label or "informasi tambahan" in label or "ditolak" in label or "aspirasi diterima" in label or "pencatatan manual" in label:
+            return "verification"
+        if prev_status is not None and cur_status != prev_status:
+            return "status_update"
+        return "follow_up_note"
+
+    @classmethod
+    def _build_unified_timeline(
+        cls,
+        status_rows: List[RiwayatStatus],
+        assignment_rows: List[RiwayatPenugasan],
+    ) -> List[CaseTimelineEventItem]:
+        active_status = [r for r in status_rows if r.deleted_at is None]
+        active_status.sort(key=lambda r: (r.created_at, r.id))
+
+        events: list[tuple[datetime, int, int, CaseTimelineEventItem]] = []
+        prev_status: Optional[str] = None
+        prev_verif: Optional[str] = None
+
+        for r in active_status:
+            cur_status = r.status.value
+            activity_type = cls._classify_status_activity(
+                r,
+                prev_status=prev_status,
+                prev_verif=prev_verif,
+            )
+            events.append(
+                (
+                    r.created_at,
+                    0,
+                    r.id,
+                    CaseTimelineEventItem(
+                        event_id=f"status-{r.id}",
+                        jenis_aktivitas=activity_type,
+                        aksi_label=r.aksi_label or cur_status,
+                        aktor=cls._serialize_staff(r.pengguna),
+                        waktu=r.created_at,
+                        status_sebelum=prev_status,
+                        status_sesudah=cur_status,
+                        pic_sebelumnya=None,
+                        pic_baru=None,
+                        catatan=r.catatan_publik,
+                        tampil_publik=bool(r.tampil_publik),
+                    ),
+                )
+            )
+            prev_status = cur_status
+            prev_verif = r.status_verifikasi
+
+        active_assign = [r for r in assignment_rows if r.deleted_at is None]
+        active_assign.sort(key=lambda r: (r.created_at, r.id))
+        for r in active_assign:
+            pic_baru = cls._serialize_staff(r.pic_baru)
+            if pic_baru is None:
+                continue
+            is_reassign = r.pic_sebelumnya_id is not None
+            events.append(
+                (
+                    r.created_at,
+                    1,
+                    r.id,
+                    CaseTimelineEventItem(
+                        event_id=f"assignment-{r.id}",
+                        jenis_aktivitas="pic_reassigned" if is_reassign else "pic_assigned",
+                        aksi_label="Pengalihan PIC Kasus" if is_reassign else "Penugasan PIC Kasus",
+                        aktor=cls._serialize_staff(r.ditugaskan_oleh),
+                        waktu=r.created_at,
+                        status_sebelum=None,
+                        status_sesudah=None,
+                        pic_sebelumnya=cls._serialize_staff(r.pic_sebelumnya),
+                        pic_baru=pic_baru,
+                        catatan=r.catatan,
+                        tampil_publik=False,
+                    ),
+                )
+            )
+
+        events.sort(key=lambda item: (item[0], item[1], item[2]))
+        return [item[3] for item in events]
+
     @classmethod
     def _serialize_list_item(cls, row: Aspirasi) -> DashboardAspirationListItem:
         status_publik, progress = map_public_status_and_progress(
@@ -195,6 +344,7 @@ class WorkflowService:
             judul=row.judul,
             kategori_id=row.kategori_id,
             kategori_nama=row.kategori.nama if row.kategori is not None else None,
+            unit_tujuan=row.unit_tujuan,
             status_verifikasi=row.status_verifikasi.value,
             status=row.status.value,
             status_publik=status_publik,
@@ -261,6 +411,7 @@ class WorkflowService:
             alasan_pembatasan_publik=row.alasan_pembatasan_publik,
             kategori_id=row.kategori_id,
             kategori_nama=row.kategori.nama if row.kategori is not None else None,
+            unit_tujuan=row.unit_tujuan,
             fakultas_id=None if is_anon else row.fakultas_id,
             fakultas_nama=(
                 None
@@ -377,9 +528,12 @@ class WorkflowService:
         status: Optional[str],
         urgensi: Optional[str],
         kategori_id: Optional[int],
-        is_publik: Optional[bool],
-        sort_by: str,
-        sort_order: str,
+        unit_tujuan: Optional[str] = None,
+        date_from: Optional[date] = None,
+        date_to: Optional[date] = None,
+        is_publik: Optional[bool] = None,
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
     ) -> DashboardAspirationListResponse:
         parsed_verif = cls._parse_enum_filter(
             status_verifikasi,
@@ -399,6 +553,8 @@ class WorkflowService:
             "INVALID_URGENCY_FILTER",
             "urgensi",
         )
+        parsed_unit = cls._parse_unit_filter(unit_tujuan)
+        start_dt, end_dt = cls._parse_date_range(date_from, date_to, label="tanggal")
         resolved_sort_by, resolved_sort_order = cls._parse_sort_params(sort_by, sort_order)
 
         rows, total = await WorkflowRepository.list_aspirations(
@@ -411,6 +567,9 @@ class WorkflowService:
             status=parsed_status,
             urgensi=parsed_urgensi,
             kategori_id=kategori_id,
+            unit_tujuan=parsed_unit,
+            date_from=start_dt,
+            date_to=end_dt,
             is_publik=is_publik,
             sort_by=resolved_sort_by,
             sort_order=resolved_sort_order,
@@ -418,6 +577,215 @@ class WorkflowService:
         return DashboardAspirationListResponse(
             items=[cls._serialize_list_item(r) for r in rows],
             meta=cls._build_pagination_meta(page, limit, total),
+        )
+
+    @classmethod
+    async def create_manual_aspiration(
+        cls,
+        session: AsyncSession,
+        *,
+        actor_ctx: AuthorizationContext,
+        payload: DashboardManualAspirationCreateRequest,
+    ) -> DashboardAspirationMutationResponse:
+        """Create an internal/manual intake aspiration directly from Commission I dashboard."""
+        validate_incident_date(payload.tanggal_kejadian)
+        lokasi_id, lokasi_lainnya = await AspirationService.validate_and_resolve_location(
+            session,
+            lokasi_id=payload.lokasi_id,
+            lokasi_lainnya=payload.lokasi_lainnya,
+        )
+
+        if payload.is_anonymous:
+            mode_identitas = ModeIdentitas.ANONIM
+            nama_pelapor = None
+            nim_pelapor = None
+            fakultas_id = None
+            program_studi_id = None
+            email_pelapor = (
+                validate_student_email(payload.email_pelapor)[0]
+                if payload.email_pelapor is not None
+                else None
+            )
+            whatsapp_pelapor = (
+                validate_whatsapp(payload.whatsapp_pelapor)
+                if payload.whatsapp_pelapor is not None
+                else None
+            )
+        else:
+            if not payload.nama_pelapor or len(payload.nama_pelapor) < 2:
+                raise ValidationException(
+                    message="Nama lengkap pelapor minimal 2 karakter wajib diisi untuk aspirasi non-anonim.",
+                    code="VALIDATION_ERROR",
+                )
+            if not payload.nim_pelapor:
+                raise ValidationException(
+                    message="NIM pelapor wajib diisi untuk aspirasi non-anonim.",
+                    code="VALIDATION_ERROR",
+                )
+            nim_pelapor = validate_nim(payload.nim_pelapor)
+            if not payload.email_pelapor:
+                raise ValidationException(
+                    message="Email mahasiswa UMS wajib diisi untuk aspirasi non-anonim.",
+                    code="INVALID_STUDENT_EMAIL",
+                )
+            email_pelapor, email_local = validate_student_email(payload.email_pelapor)
+            if email_local != nim_pelapor.lower():
+                raise ValidationException(
+                    message="NIM pada email mahasiswa tidak sesuai dengan NIM yang diinput.",
+                    code="EMAIL_NIM_MISMATCH",
+                )
+            if not payload.whatsapp_pelapor:
+                raise ValidationException(
+                    message="Nomor WhatsApp aktif wajib diisi untuk aspirasi non-anonim.",
+                    code="VALIDATION_ERROR",
+                )
+            whatsapp_pelapor = validate_whatsapp(payload.whatsapp_pelapor)
+            fakultas_id, program_studi_id = await AspirationService.validate_and_resolve_faculty_prodi(
+                session,
+                fakultas_id=payload.fakultas_id,
+                program_studi_id=payload.program_studi_id,
+            )
+            mode_identitas = ModeIdentitas.TERIDENTIFIKASI
+            nama_pelapor = payload.nama_pelapor
+
+        kategori_id: Optional[int] = None
+        if payload.kategori_id is not None:
+            cat = await WorkflowRepository.get_active_category_by_id(session, payload.kategori_id)
+            if cat is None:
+                raise NotFoundException(
+                    message="Kategori aspirasi tidak ditemukan atau sedang non-aktif.",
+                    code="CATEGORY_NOT_FOUND",
+                )
+            kategori_id = cat.id
+
+        unit_tujuan = (
+            ClassificationService.validate_target_unit_value(payload.unit_tujuan)
+            if payload.unit_tujuan is not None
+            else None
+        )
+
+        now_utc = datetime.now(timezone.utc)
+        is_pre_verified = payload.status_verifikasi == StatusVerifikasi.DITERIMA
+        history_note = payload.catatan or (
+            "Aspirasi dicatat secara manual melalui dashboard dan langsung diterima Komisi I DPM UMS."
+            if is_pre_verified
+            else "Aspirasi dicatat secara manual melalui dashboard dan masuk ke antrean verifikasi Komisi I DPM UMS."
+        )
+        aksi_label = (
+            "Pencatatan Manual Aspirasi (Terverifikasi)"
+            if is_pre_verified
+            else "Pencatatan Manual Aspirasi"
+        )
+
+        saved_row: Optional[Aspirasi] = None
+        for _ in range(_MAX_CASE_NUMBER_RETRIES):
+            candidate_ticket = AspirationService.generate_ticket_code()
+            asp_row = Aspirasi(
+                kode_pelacakan=candidate_ticket,
+                judul=payload.judul,
+                isi=payload.isi,
+                mode_identitas=mode_identitas,
+                is_rahasia=False,
+                is_publik=payload.is_publik,
+                alasan_pembatasan_publik=payload.alasan_pembatasan_publik,
+                nama_pelapor=nama_pelapor,
+                nim_pelapor=nim_pelapor,
+                email_pelapor=email_pelapor,
+                whatsapp_pelapor=whatsapp_pelapor,
+                fakultas_id=fakultas_id,
+                program_studi_id=program_studi_id,
+                lokasi_id=lokasi_id,
+                lokasi_lainnya=lokasi_lainnya,
+                tanggal_kejadian=payload.tanggal_kejadian,
+                kode_akses_hash=None,
+                kode_akses_expires_at=None,
+                ip_pengirim_hash=None,
+                kategori_id=kategori_id,
+                unit_tujuan=unit_tujuan,
+                pelapor_id=None,
+                status_verifikasi=payload.status_verifikasi,
+                status=StatusAspirasi.DITERIMA,
+                urgensi=payload.urgensi,
+                diverifikasi_oleh_id=actor_ctx.user.id if is_pre_verified else None,
+                diverifikasi_pada=now_utc if is_pre_verified else None,
+                direspons_pertama_pada=now_utc if is_pre_verified else None,
+                catatan_verifikasi=payload.catatan if is_pre_verified else None,
+                catatan_terakhir=history_note if payload.tampil_publik else None,
+            )
+            try:
+                async with session.begin_nested():
+                    session.add(asp_row)
+                    await session.flush()
+                    session.add(
+                        RiwayatStatus(
+                            aspirasi_id=asp_row.id,
+                            pengguna_id=actor_ctx.user.id,
+                            status=StatusAspirasi.DITERIMA,
+                            status_verifikasi=payload.status_verifikasi.value,
+                            aksi_label=aksi_label,
+                            catatan_publik=history_note,
+                            tampil_publik=payload.tampil_publik,
+                        )
+                    )
+                    await session.flush()
+                saved_row = asp_row
+                break
+            except IntegrityError as exc:
+                raw = str(getattr(exc, "orig", exc)).lower()
+                if "uq_aspirasi_tiket" in raw or "kode_pelacakan" in raw:
+                    continue
+                raise
+
+        if saved_row is None:
+            await session.rollback()
+            raise ConflictException(
+                message="Gagal menghasilkan nomor tiket unik. Silakan coba kembali.",
+                code="TICKET_GENERATION_CONFLICT",
+            )
+
+        await session.commit()
+        saved_id = int(saved_row.id)
+        saved_judul = saved_row.judul
+        saved_isi = saved_row.isi
+
+        ml_status = "gagal"
+        try:
+            pred_row = await ClassificationService.classify_after_submit(
+                session,
+                aspiration_id=saved_id,
+                judul=saved_judul,
+                isi=saved_isi,
+            )
+            ml_status = pred_row.status_inferensi.value
+        except Exception as exc:
+            try:
+                await session.rollback()
+            except Exception:
+                pass
+            ml_status = "gagal"
+            logger.error(
+                "Post-manual-create ML inference failed (aspiration_id=%s, exc_type=%s)",
+                saved_id,
+                type(exc).__name__,
+            )
+
+        reloaded = await WorkflowRepository.get_aspiration_detail_by_id(session, saved_id)
+        assert reloaded is not None
+        pred_history = ClassificationService.serialize_prediction_history(reloaded.prediksi_ml_history)
+        logger.info(
+            "Manual dashboard aspiration created (aspiration_id=%s, status_verifikasi=%s, ml_status=%s, actor_id=%s)",
+            reloaded.id,
+            reloaded.status_verifikasi.value,
+            ml_status,
+            actor_ctx.user.id,
+        )
+        return DashboardAspirationMutationResponse(
+            item=cls._serialize_detail_item(reloaded, actor_ctx),
+            riwayat_status=cls._serialize_status_history(reloaded.riwayat_status),
+            riwayat_penugasan=cls._serialize_assignment_history(reloaded.riwayat_penugasan),
+            prediksi_ml_terbaru=pred_history[-1] if pred_history else None,
+            ml_status=ml_status,
+            message="Aspirasi berhasil dicatat secara manual ke antrean Commission I.",
         )
 
     @classmethod
@@ -434,10 +802,16 @@ class WorkflowService:
                 message="Aspirasi tidak ditemukan.",
                 code="ASPIRATION_NOT_FOUND",
             )
+        pred_history = ClassificationService.serialize_prediction_history(row.prediksi_ml_history)
         return DashboardAspirationDetailResponse(
             item=cls._serialize_detail_item(row, actor_ctx),
             riwayat_status=cls._serialize_status_history(row.riwayat_status),
             riwayat_penugasan=cls._serialize_assignment_history(row.riwayat_penugasan),
+            prediksi_ml_terbaru=pred_history[-1] if pred_history else None,
+            riwayat_prediksi_ml=pred_history,
+            riwayat_validasi_klasifikasi=ClassificationService.serialize_validation_history(
+                row.riwayat_validasi_klasifikasi
+            ),
         )
 
     @classmethod
@@ -471,6 +845,13 @@ class WorkflowService:
 
         if "urgensi" in fields and payload.urgensi is not None:
             row.urgensi = payload.urgensi
+
+        if "unit_tujuan" in fields:
+            row.unit_tujuan = (
+                ClassificationService.validate_target_unit_value(payload.unit_tujuan)
+                if payload.unit_tujuan is not None
+                else None
+            )
 
         aksi_label = "Pembaruan Kurasi Aspirasi"
         history_note = payload.catatan or "Pembaruan kurasi/visibilitas aspirasi oleh Ketua Komisi I."
@@ -581,7 +962,20 @@ class WorkflowService:
         aspiration_id: int,
         payload: PromoteAspirationRequest,
     ) -> DashboardAspirationMutationResponse:
-        row = await WorkflowRepository.get_aspiration_detail_by_id(session, aspiration_id)
+        locked_id = await WorkflowRepository.lock_aspiration_for_update(session, aspiration_id)
+        if locked_id is None:
+            raise NotFoundException(
+                message="Aspirasi tidak ditemukan.",
+                code="ASPIRATION_NOT_FOUND",
+            )
+
+        # Read with FOR UPDATE + populate_existing=True so concurrent transactions waiting on the
+        # InnoDB row lock never evaluate stale MVCC snapshots or stale SQLAlchemy identity-map state.
+        row = await WorkflowRepository.get_aspiration_detail_by_id(
+            session,
+            aspiration_id,
+            for_update=True,
+        )
         if row is None:
             raise NotFoundException(
                 message="Aspirasi tidak ditemukan.",
@@ -612,6 +1006,13 @@ class WorkflowService:
 
         if "urgensi" in fields and payload.urgensi is not None:
             row.urgensi = payload.urgensi
+
+        if "unit_tujuan" in fields:
+            row.unit_tujuan = (
+                ClassificationService.validate_target_unit_value(payload.unit_tujuan)
+                if payload.unit_tujuan is not None
+                else None
+            )
 
         pic_user: Optional[Pengguna] = None
         if payload.penanggung_jawab_id is not None:
@@ -729,11 +1130,15 @@ class WorkflowService:
         status: Optional[str],
         urgensi: Optional[str],
         kategori_id: Optional[int],
-        dieskalasi: Optional[bool],
-        penanggung_jawab_id: Optional[int],
-        unassigned_only: bool,
-        sort_by: str,
-        sort_order: str,
+        unit_tujuan: Optional[str] = None,
+        dieskalasi: Optional[bool] = None,
+        penanggung_jawab_id: Optional[int] = None,
+        unassigned_only: bool = False,
+        sla_from: Optional[date] = None,
+        sla_to: Optional[date] = None,
+        overdue: Optional[bool] = None,
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
     ) -> DashboardAspirationListResponse:
         # Enforce server-side BOLA scoping for anggota (without aspiration.view)
         has_all_view = actor_ctx.has_permission(PermissionCode.ASPIRATION_VIEW)
@@ -764,6 +1169,8 @@ class WorkflowService:
             "INVALID_URGENCY_FILTER",
             "urgensi",
         )
+        parsed_unit = cls._parse_unit_filter(unit_tujuan)
+        sla_start_dt, sla_end_dt = cls._parse_date_range(sla_from, sla_to, label="tenggat_sla")
         resolved_sort_by, resolved_sort_order = cls._parse_sort_params(sort_by, sort_order)
 
         rows, total = await WorkflowRepository.list_aspirations(
@@ -775,6 +1182,10 @@ class WorkflowService:
             status=parsed_status,
             urgensi=parsed_urgensi,
             kategori_id=kategori_id,
+            unit_tujuan=parsed_unit,
+            sla_from=sla_start_dt,
+            sla_to=sla_end_dt,
+            overdue=overdue,
             dieskalasi=dieskalasi,
             penanggung_jawab_id=scoped_pic_id,
             unassigned_only=scoped_unassigned,
@@ -805,10 +1216,16 @@ class WorkflowService:
             assignee_id=row.penanggung_jawab_id,
             require_update=False,
         )
+        pred_history = ClassificationService.serialize_prediction_history(row.prediksi_ml_history)
         return DashboardAspirationDetailResponse(
             item=cls._serialize_detail_item(row, actor_ctx),
             riwayat_status=cls._serialize_status_history(row.riwayat_status),
             riwayat_penugasan=cls._serialize_assignment_history(row.riwayat_penugasan),
+            prediksi_ml_terbaru=pred_history[-1] if pred_history else None,
+            riwayat_prediksi_ml=pred_history,
+            riwayat_validasi_klasifikasi=ClassificationService.serialize_validation_history(
+                row.riwayat_validasi_klasifikasi
+            ),
         )
 
     @classmethod
@@ -837,6 +1254,77 @@ class WorkflowService:
             nomor_kasus=row.nomor_kasus,
             riwayat_status=cls._serialize_status_history(row.riwayat_status),
             riwayat_penugasan=cls._serialize_assignment_history(row.riwayat_penugasan),
+            timeline=cls._build_unified_timeline(row.riwayat_status, row.riwayat_penugasan),
+        )
+
+    @staticmethod
+    async def resolve_attachment_download(
+        session: AsyncSession,
+        *,
+        actor_ctx: AuthorizationContext,
+        attachment_id: int,
+    ) -> ResolvedAttachmentDownload:
+        """Authorize access (coordinator or owning case PIC) and resolve safe file path."""
+        attachment = await WorkflowRepository.get_attachment_with_aspiration_by_id(
+            session,
+            attachment_id,
+        )
+        if attachment is None or attachment.aspirasi is None:
+            raise NotFoundException(
+                message="Lampiran tidak ditemukan.",
+                code="ATTACHMENT_NOT_FOUND",
+            )
+
+        asp = attachment.aspirasi
+        if not actor_ctx.has_permission(PermissionCode.ASPIRATION_VIEW):
+            if (
+                asp.status_verifikasi != StatusVerifikasi.DITERUSKAN_KASUS
+                or asp.nomor_kasus is None
+            ):
+                raise ForbiddenException(
+                    message="Akses ditolak. Anda hanya dapat mengakses lampiran kasus yang ditugaskan kepada Anda.",
+                    code="FORBIDDEN_CASE_OWNER",
+                )
+            RbacService.ensure_case_access(
+                actor_ctx,
+                assignee_id=asp.penanggung_jawab_id,
+                require_update=False,
+            )
+
+        base_dir = settings.UPLOAD_DIR.resolve()
+        target_path = (base_dir / (attachment.storage_key or "")).resolve()
+        if not target_path.is_relative_to(base_dir) or target_path == base_dir:
+            logger.warning(
+                "Rejected invalid attachment path resolution (attachment_id=%s, actor_id=%s)",
+                attachment.id,
+                actor_ctx.user.id,
+            )
+            raise BadRequestException(
+                message="Lokasi penyimpanan lampiran tidak valid.",
+                code="INVALID_ATTACHMENT_PATH",
+            )
+
+        if not target_path.is_file():
+            logger.warning(
+                "Private attachment file missing on disk (attachment_id=%s, aspiration_id=%s)",
+                attachment.id,
+                asp.id,
+            )
+            raise NotFoundException(
+                message="Berkas fisik lampiran tidak ditemukan.",
+                code="ATTACHMENT_FILE_NOT_FOUND",
+            )
+
+        logger.info(
+            "Private attachment authorized for download (attachment_id=%s, aspiration_id=%s, actor_id=%s)",
+            attachment.id,
+            asp.id,
+            actor_ctx.user.id,
+        )
+        return ResolvedAttachmentDownload(
+            file_path=target_path,
+            filename=attachment.nama_file,
+            media_type=attachment.mime_type,
         )
 
     @classmethod
@@ -970,6 +1458,7 @@ class WorkflowService:
             or "dieskalasi" in fields
             or "tujuan_eskalasi" in fields
             or "kategori_id" in fields
+            or "unit_tujuan" in fields
             or "is_publik" in fields
             or "alasan_pembatasan_publik" in fields
         )
@@ -1025,6 +1514,12 @@ class WorkflowService:
 
         if "urgensi" in fields and payload.urgensi is not None:
             row.urgensi = payload.urgensi
+        if "unit_tujuan" in fields:
+            row.unit_tujuan = (
+                ClassificationService.validate_target_unit_value(payload.unit_tujuan)
+                if payload.unit_tujuan is not None
+                else None
+            )
         if "dieskalasi" in fields and payload.dieskalasi is not None:
             row.dieskalasi = payload.dieskalasi
             if payload.dieskalasi is False and "tujuan_eskalasi" not in fields:

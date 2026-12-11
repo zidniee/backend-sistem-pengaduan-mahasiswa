@@ -209,8 +209,10 @@ def test_wave43_authorization_matrix_and_granular_permissions(
                 assert client.get(path).status_code == 200, path
                 assert client.post(path, json={}).status_code == 405, path
 
-            # 2. unit_tujuan (target-units) MUST NOT be exposed (OPEN decision O-02)
-            assert client.get("/api/v1/meta/target-units").status_code == 404
+            # 2. /meta/target-units returns canonical 13 units while admin CRUD remains disabled (404)
+            r_units = client.get("/api/v1/meta/target-units")
+            assert r_units.status_code == 200
+            assert len(r_units.json()["target_units"]) == 13
             assert client.get("/api/v1/admin/meta/target-units").status_code == 404
 
             # 3. Unauthenticated access to all master CRUD endpoints -> 401

@@ -20,10 +20,13 @@ from app.modules.aspirations.schemas import (
     PublicFeedListResponse,
     PublicTrackRequest,
     PublicTrackResponse,
+    TargetUnitListResponse,
+    TargetUnitResponse,
 )
 from app.modules.aspirations.service import AspirationService, CategoryService
 from app.modules.auth.cookies import require_csrf
 from app.modules.auth.dependencies import CurrentUser, OptionalCurrentUser
+from app.modules.classification.ml.constants import CANONICAL_TARGET_UNITS
 
 meta_router = APIRouter(prefix="/meta", tags=["Metadata"])
 public_router = APIRouter(prefix="/public/aspirations", tags=["Public Aspirations"])
@@ -138,6 +141,28 @@ async def _parse_submit_request(
 async def list_categories(db: DatabaseSession) -> CategoryListResponse:
     """Return all active, non-deleted aspiration categories from MySQL."""
     return await CategoryService.list_active_categories(db)
+
+
+@meta_router.get(
+    "/target-units",
+    response_model=TargetUnitListResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Ambil daftar 13 unit tujuan kanonik",
+    description=(
+        "Mengambil daftar 13 unit tujuan resmi UMS yang selaras dengan model klasifikasi "
+        "Linear SVM + TF-IDF untuk referensi tampilan dan koreksi HITL."
+    ),
+    responses={
+        status.HTTP_429_TOO_MANY_REQUESTS: {"model": ApiErrorResponse},
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ApiErrorResponse},
+        status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ApiErrorResponse},
+    },
+)
+async def list_target_units() -> TargetUnitListResponse:
+    """Return canonical 13 target units aligned with the ML model."""
+    return TargetUnitListResponse(
+        target_units=[TargetUnitResponse(nama=name) for name in CANONICAL_TARGET_UNITS]
+    )
 
 
 @public_router.post(

@@ -89,7 +89,7 @@ def test_meta_categories_returns_active_seeded_categories_in_stable_order(
             ]
 
     expected = asyncio.run(_fetch_expected())
-    assert len(expected) == len(DEFAULT_CATEGORIES) == 6
+    assert len(expected) == len(DEFAULT_CATEGORIES) == 9
 
     with TestClient(app) as client:
         res = client.get("/api/v1/meta/categories")
@@ -177,7 +177,7 @@ def test_meta_categories_excludes_inactive_and_soft_deleted_records(
         assert res.status_code == 200
         categories = res.json()["categories"]
         returned_names = [item["nama"] for item in categories]
-        assert len(categories) == 7
+        assert len(categories) == 10
         assert "__test_extra_active__" in returned_names
         assert "__test_inactive_only__" not in returned_names
         assert "__test_soft_deleted_only__" not in returned_names

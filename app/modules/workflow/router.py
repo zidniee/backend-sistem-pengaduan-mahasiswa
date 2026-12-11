@@ -1,15 +1,19 @@
-from typing import Annotated, Optional
+from datetime import date
+from typing import Optional
 
-from fastapi import APIRouter, Depends, Path, Query, status
+from fastapi import APIRouter, Path, Query, status
+from fastapi.responses import FileResponse
 
 from app.core.response import ApiErrorResponse
 from app.models.dependencies import DatabaseSession
-from app.modules.auth.cookies import require_csrf
-from app.modules.rbac import (
-    AuthorizationContext,
-    PermissionCode,
-    require_any_permission,
-    require_permissions,
+from app.modules.workflow.dependencies import (
+    AspirationAssignAuth,
+    AspirationCreateAndVerifyAuth,
+    AspirationVerifyAuth,
+    AspirationViewAuth,
+    CaseReadAuth,
+    CaseUpdateAuth,
+    CsrfProtection,
 )
 from app.modules.workflow.schemas import (
     AspirationVerifyUpdateRequest,
@@ -19,6 +23,7 @@ from app.modules.workflow.schemas import (
     DashboardAspirationDetailResponse,
     DashboardAspirationListResponse,
     DashboardAspirationMutationResponse,
+    DashboardManualAspirationCreateRequest,
     PromoteAspirationRequest,
     UpdateCaseRequest,
 )
@@ -26,29 +31,8 @@ from app.modules.workflow.service import WorkflowService
 
 intake_router = APIRouter(prefix="/dashboard/aspirations", tags=["Workflow — Intake Aspirasi"])
 cases_router = APIRouter(prefix="/dashboard/cases", tags=["Workflow — Kasus Operasional"])
+attachments_router = APIRouter(prefix="/dashboard/attachments", tags=["Workflow — Lampiran Kasus"])
 router = APIRouter()
-
-AspirationViewAuth = Annotated[
-    AuthorizationContext,
-    Depends(require_permissions(PermissionCode.ASPIRATION_VIEW)),
-]
-AspirationVerifyAuth = Annotated[
-    AuthorizationContext,
-    Depends(require_permissions(PermissionCode.ASPIRATION_VERIFY)),
-]
-AspirationAssignAuth = Annotated[
-    AuthorizationContext,
-    Depends(require_permissions(PermissionCode.ASPIRATION_ASSIGN)),
-]
-CaseReadAuth = Annotated[
-    AuthorizationContext,
-    Depends(require_any_permission(PermissionCode.ASPIRATION_VIEW, PermissionCode.CASE_VIEW_OWN)),
-]
-CaseUpdateAuth = Annotated[
-    AuthorizationContext,
-    Depends(require_any_permission(PermissionCode.ASPIRATION_UPDATE, PermissionCode.ASPIRATION_RESOLVE)),
-]
-CsrfProtection = Annotated[None, Depends(require_csrf)]
 
 _WORKFLOW_ERROR_RESPONSES = {
     status.HTTP_400_BAD_REQUEST: {"model": ApiErrorResponse},
@@ -85,6 +69,9 @@ async def list_dashboard_aspirations(
     status_filter: Optional[str] = Query(None, alias="status", max_length=40),
     urgensi: Optional[str] = Query(None, max_length=30),
     kategori_id: Optional[int] = Query(None, ge=1),
+    unit_tujuan: Optional[str] = Query(None, max_length=150),
+    date_from: Optional[date] = Query(None),
+    date_to: Optional[date] = Query(None),
     is_publik: Optional[bool] = Query(None),
     sort_by: str = Query("created_at", max_length=30),
     sort_order: str = Query("desc", max_length=10),
@@ -99,9 +86,33 @@ async def list_dashboard_aspirations(
         status=status_filter,
         urgensi=urgensi,
         kategori_id=kategori_id,
+        unit_tujuan=unit_tujuan,
+        date_from=date_from,
+        date_to=date_to,
         is_publik=is_publik,
         sort_by=sort_by,
         sort_order=sort_order,
+    )
+
+
+@intake_router.post(
+    "",
+    response_model=DashboardAspirationMutationResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Catat aspirasi manual langsung oleh Koordinator Komisi I dari dashboard",
+    responses=_WORKFLOW_ERROR_RESPONSES,
+)
+async def create_dashboard_aspiration(
+    actor_ctx: AspirationCreateAndVerifyAuth,
+    _csrf: CsrfProtection,
+    payload: DashboardManualAspirationCreateRequest,
+    db: DatabaseSession,
+) -> DashboardAspirationMutationResponse:
+    """Create a manual dashboard intake aspiration with post-commit ML inference."""
+    return await WorkflowService.create_manual_aspiration(
+        db,
+        actor_ctx=actor_ctx,
+        payload=payload,
     )
 
 
@@ -192,9 +203,13 @@ async def list_dashboard_cases(
     status_filter: Optional[str] = Query(None, alias="status", max_length=40),
     urgensi: Optional[str] = Query(None, max_length=30),
     kategori_id: Optional[int] = Query(None, ge=1),
+    unit_tujuan: Optional[str] = Query(None, max_length=150),
     dieskalasi: Optional[bool] = Query(None),
     penanggung_jawab_id: Optional[int] = Query(None, ge=1),
     unassigned: bool = Query(False),
+    sla_from: Optional[date] = Query(None),
+    sla_to: Optional[date] = Query(None),
+    overdue: Optional[bool] = Query(None),
     sort_by: str = Query("created_at", max_length=30),
     sort_order: str = Query("desc", max_length=10),
 ) -> DashboardAspirationListResponse:
@@ -208,9 +223,13 @@ async def list_dashboard_cases(
         status=status_filter,
         urgensi=urgensi,
         kategori_id=kategori_id,
+        unit_tujuan=unit_tujuan,
         dieskalasi=dieskalasi,
         penanggung_jawab_id=penanggung_jawab_id,
         unassigned_only=unassigned,
+        sla_from=sla_from,
+        sla_to=sla_to,
+        overdue=overdue,
         sort_by=sort_by,
         sort_order=sort_order,
     )
@@ -302,5 +321,31 @@ async def update_dashboard_case(
     )
 
 
+@attachments_router.get(
+    "/{attachment_id}/download",
+    status_code=status.HTTP_200_OK,
+    summary="Unduh berkas lampiran privat kasus secara terautentikasi (BOLA PIC)",
+    responses=_WORKFLOW_ERROR_RESPONSES,
+)
+async def download_dashboard_attachment(
+    actor_ctx: CaseReadAuth,
+    db: DatabaseSession,
+    attachment_id: int = Path(..., ge=1),
+) -> FileResponse:
+    """Stream private attachment outside webroot after RBAC & object-level PIC ownership checks."""
+    resolved = await WorkflowService.resolve_attachment_download(
+        db,
+        actor_ctx=actor_ctx,
+        attachment_id=attachment_id,
+    )
+    return FileResponse(
+        path=resolved.file_path,
+        media_type=resolved.media_type,
+        filename=resolved.filename,
+        content_disposition_type="attachment",
+    )
+
+
 router.include_router(intake_router)
 router.include_router(cases_router)
+router.include_router(attachments_router)

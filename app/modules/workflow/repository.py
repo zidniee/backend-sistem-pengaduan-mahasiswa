@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import and_, func, or_, select
@@ -7,11 +8,13 @@ from sqlalchemy.orm import selectinload
 from app.modules.aspirations.models import (
     Aspirasi,
     Kategori,
+    Lampiran,
     ModeIdentitas,
     StatusAspirasi,
     StatusVerifikasi,
     UrgensiAspirasi,
 )
+from app.modules.classification.models import PrediksiML, RiwayatValidasiKlasifikasi
 from app.modules.users.models import Pengguna
 from app.modules.workflow.models import RiwayatPenugasan, RiwayatStatus
 from app.modules.workflow.transitions import ACTIVE_CASE_STATUSES
@@ -75,6 +78,16 @@ class WorkflowRepository:
             selectinload(Aspirasi.riwayat_penugasan).selectinload(RiwayatPenugasan.pic_sebelumnya),
             selectinload(Aspirasi.riwayat_penugasan).selectinload(RiwayatPenugasan.pic_baru),
             selectinload(Aspirasi.riwayat_penugasan).selectinload(RiwayatPenugasan.ditugaskan_oleh),
+            selectinload(Aspirasi.prediksi_ml_history).selectinload(PrediksiML.prediksi_kategori),
+            selectinload(Aspirasi.riwayat_validasi_klasifikasi).selectinload(
+                RiwayatValidasiKlasifikasi.pengguna
+            ),
+            selectinload(Aspirasi.riwayat_validasi_klasifikasi).selectinload(
+                RiwayatValidasiKlasifikasi.awal_kategori
+            ),
+            selectinload(Aspirasi.riwayat_validasi_klasifikasi).selectinload(
+                RiwayatValidasiKlasifikasi.final_kategori
+            ),
         )
 
     @classmethod
@@ -90,6 +103,13 @@ class WorkflowRepository:
         status: Optional[StatusAspirasi] = None,
         urgensi: Optional[UrgensiAspirasi] = None,
         kategori_id: Optional[int] = None,
+        unit_tujuan: Optional[str] = None,
+        date_from: Optional[datetime] = None,
+        date_to: Optional[datetime] = None,
+        sla_from: Optional[datetime] = None,
+        sla_to: Optional[datetime] = None,
+        overdue: Optional[bool] = None,
+        now_utc: Optional[datetime] = None,
         is_publik: Optional[bool] = None,
         dieskalasi: Optional[bool] = None,
         penanggung_jawab_id: Optional[int] = None,
@@ -111,6 +131,56 @@ class WorkflowRepository:
             conditions.append(Aspirasi.urgensi == urgensi)
         if kategori_id is not None:
             conditions.append(Aspirasi.kategori_id == kategori_id)
+        if unit_tujuan is not None:
+            conditions.append(Aspirasi.unit_tujuan == unit_tujuan)
+        if date_from is not None:
+            conditions.append(Aspirasi.created_at >= date_from)
+        if date_to is not None:
+            conditions.append(Aspirasi.created_at <= date_to)
+        if sla_from is not None:
+            conditions.append(Aspirasi.tenggat_sla >= sla_from)
+        if sla_to is not None:
+            conditions.append(Aspirasi.tenggat_sla <= sla_to)
+        if overdue is not None:
+            current_utc = (
+                (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(tzinfo=None)
+            )
+            if overdue:
+                conditions.append(
+                    and_(
+                        Aspirasi.tenggat_sla.is_not(None),
+                        or_(
+                            and_(
+                                Aspirasi.status != StatusAspirasi.SELESAI,
+                                Aspirasi.tenggat_sla < current_utc,
+                            ),
+                            and_(
+                                Aspirasi.status == StatusAspirasi.SELESAI,
+                                Aspirasi.selesai_pada.is_not(None),
+                                Aspirasi.selesai_pada > Aspirasi.tenggat_sla,
+                            ),
+                        ),
+                    )
+                )
+            else:
+                conditions.append(
+                    and_(
+                        Aspirasi.tenggat_sla.is_not(None),
+                        or_(
+                            and_(
+                                Aspirasi.status != StatusAspirasi.SELESAI,
+                                Aspirasi.tenggat_sla >= current_utc,
+                            ),
+                            and_(
+                                Aspirasi.status == StatusAspirasi.SELESAI,
+                                or_(
+                                    Aspirasi.selesai_pada.is_(None),
+                                    Aspirasi.selesai_pada <= Aspirasi.tenggat_sla,
+                                ),
+                            ),
+                        ),
+                    )
+                )
         if is_publik is not None:
             conditions.append(Aspirasi.is_publik.is_(is_publik))
         if dieskalasi is not None:
@@ -140,11 +210,29 @@ class WorkflowRepository:
         items = list((await session.execute(items_stmt)).scalars().all())
         return items, total_items
 
+    @staticmethod
+    async def lock_aspiration_for_update(
+        session: AsyncSession,
+        aspiration_id: int,
+    ) -> Optional[int]:
+        """Acquire a row-level InnoDB FOR UPDATE lock on an active aspiration before workflow mutation."""
+        stmt = (
+            select(Aspirasi.id)
+            .where(
+                Aspirasi.id == aspiration_id,
+                Aspirasi.deleted_at.is_(None),
+            )
+            .with_for_update()
+        )
+        return (await session.execute(stmt)).scalar_one_or_none()
+
     @classmethod
     async def get_aspiration_detail_by_id(
         cls,
         session: AsyncSession,
         aspiration_id: int,
+        *,
+        for_update: bool = False,
     ) -> Optional[Aspirasi]:
         stmt = (
             select(Aspirasi)
@@ -155,6 +243,8 @@ class WorkflowRepository:
                 Aspirasi.deleted_at.is_(None),
             )
         )
+        if for_update:
+            stmt = stmt.with_for_update()
         return (await session.execute(stmt)).scalar_one_or_none()
 
     @classmethod
@@ -216,3 +306,20 @@ class WorkflowRepository:
             Aspirasi.status.in_(ACTIVE_CASE_STATUSES),
         )
         return int((await session.execute(stmt)).scalar_one() or 0)
+
+    @staticmethod
+    async def get_attachment_with_aspiration_by_id(
+        session: AsyncSession,
+        attachment_id: int,
+    ) -> Optional[Lampiran]:
+        stmt = (
+            select(Lampiran)
+            .join(Lampiran.aspirasi)
+            .options(selectinload(Lampiran.aspirasi))
+            .where(
+                Lampiran.id == attachment_id,
+                Lampiran.deleted_at.is_(None),
+                Aspirasi.deleted_at.is_(None),
+            )
+        )
+        return (await session.execute(stmt)).scalar_one_or_none()

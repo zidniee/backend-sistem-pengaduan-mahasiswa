@@ -311,11 +311,11 @@ class Aspirasi(Base, TimestampMixin, SoftDeleteMixin):
         "Pengguna",
         foreign_keys=[dipromosikan_oleh_id],
     )
-    prediksi_ml: Mapped[Optional["PrediksiML"]] = relationship(
+    prediksi_ml_history: Mapped[List["PrediksiML"]] = relationship(
         "PrediksiML",
         back_populates="aspirasi",
-        uselist=False,
         cascade="all, delete-orphan",
+        order_by="PrediksiML.id",
     )
     riwayat_validasi_klasifikasi: Mapped[List["RiwayatValidasiKlasifikasi"]] = relationship(
         "RiwayatValidasiKlasifikasi",
@@ -356,6 +356,12 @@ class Aspirasi(Base, TimestampMixin, SoftDeleteMixin):
     def is_anonymous(self) -> bool:
         """Derived boolean view over `mode_identitas` without a redundant DB column."""
         return self.mode_identitas == ModeIdentitas.ANONIM
+
+    @property
+    def latest_prediksi_ml(self) -> Optional["PrediksiML"]:
+        """Return the latest non-deleted ML prediction row from append-only history."""
+        active = [row for row in self.prediksi_ml_history if row.deleted_at is None]
+        return active[-1] if active else None
 
 
 class Lampiran(Base, TimestampMixin, SoftDeleteMixin):
