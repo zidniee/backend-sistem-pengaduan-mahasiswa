@@ -129,3 +129,41 @@ Dokumen ini mencatat progres aktual per subfase (8.3.1–8.3.5), hasil verifikas
 ### 5. Referensi Commit Git & Status Push
 - **Backend (`main`, lokal):** Tanpa perubahan kode backend; dokumen progres diperbarui pada commit lokal setelah `3c3e2b8` (Status Push: **`BLOCKED — NO REMOTE CONFIGURED`**).
 - **Frontend (`main` → `origin/main`):** **`ade4cdf`** (`ade4cdf165f5cf9f8889d29c82f488289f8d040d`) — **Berhasil Push** (`f305a7b..ade4cdf main -> main`, `HEAD` sinkron dengan `origin/main`).
+
+---
+
+## Subfase 8.3.3 — Pelacakan Dua Faktor, Linimasa Publik & Survei Kepuasan (`/aspirasi/lacak`)
+
+**Tanggal Selesai:** 2026-12-12
+**Status:** **Selesai & Terverifikasi** (Berhenti pada Stop Gate Subfase 8.3.3 sebelum Subfase 8.3.4)
+
+### 1. Fitur yang Selesai
+- **Verifikasi Dua Faktor Eksplisit (`/aspirasi/lacak`):** Mengganti lookup 1-faktor + `SAMPLE_TICKETS` + auto-fetch saat mount dengan form dua faktor eksplisit (`kode_pelacakan` 4–30 karakter + `kode_akses` rahasia 6–128 karakter bertipe `password`) via `POST /api/v1/public/aspirations/track`. Parameter `?ticket=` hanya melakukan *prefill* input tiket tanpa mengirim permintaan otomatis dan mengabaikan parameter kode akses di URL.
+- **Pembersihan Ketat Kode Akses (`finally`):** Baik pada form pelacakan (`page.tsx`) maupun form survei (`SatisfactionSurveyCard`), state `kode_akses` langsung dikosongkan dalam blok `finally` baik saat request berhasil maupun gagal, tidak dipertahankan untuk retry, dan tidak pernah disimpan ke URL, `localStorage`, `sessionStorage`, log, maupun pesan error.
+- **6 Status Publik & Tiket Privat:** `publicStatusConfig.ts` memetakan seluruh 6 nilai `status_publik` kanonis backend (`Menunggu Verifikasi`, `Diverifikasi`, `Dalam Penanganan`, `Menunggu Tindak Lanjut`, `Selesai`, `Ditolak`) beserta fallback aman. Tiket privat (`is_publik === false`) tetap ditampilkan penuh setelah verifikasi dua faktor berhasil, dengan badge status visibilitas informasional dan **tanpa** field/label `unit_tujuan`.
+- **Penanganan `410 ACCESS_CODE_EXPIRED` & Error Spesifik:** Error `410 ACCESS_CODE_EXPIRED` ditangani terpisah dari `401 ACCESS_CODE_INVALID` (penjelasan kedaluwarsa 30 hari pasca-penyelesaian tanpa auto-retry), bersama pemetaan terstruktur `422`, `429`, dan `503`.
+- **Linimasa Publik & Survei Kepuasan (`PublicTimelineList` + `SatisfactionSurveyCard`):** Merender `public_timeline` kronologis (atau empty state bila kosong) serta form rating 1–5 bintang + `ulasan` opsional maks. 2.000 karakter (`POST /api/v1/public/aspirations/{ticketCode}/survey`). Pengguna non-login diminta konfirmasi ulang `kode_akses`; pengguna terautentikasi tidak diasumsikan otomatis sebagai pemilik tiket (`pelapor_id`), dan bila backend mengembalikan `403 FORBIDDEN_ACCESS` maka rating serta ulasan tetap dipertahankan sementara input `kode_akses` 2FA dibuka dan difokuskan tanpa retry otomatis.
+
+### 2. File yang Berubah
+- **Backend:** **Tidak ada perubahan kode aplikasi, schema, maupun migrasi DB** (hanya pembaruan `docs/implementation/phase-8.3-progress.md`).
+- **Frontend:**
+  - `src/app/aspirasi/lacak/page.tsx`
+  - `src/features/aspirations/components/PublicTimelineList.tsx` *(baru)*
+  - `src/features/aspirations/components/SatisfactionSurveyCard.tsx` *(baru)*
+  - `src/features/aspirations/utils/publicStatusConfig.ts` *(baru)*
+  - `src/features/aspirations/utils/trackingValidation.ts` *(baru)*
+  - `src/features/aspirations/index.ts`
+  - `src/locales/id/pages.json`, `src/locales/en/pages.json`
+  - `test/public-aspirations-integration.test.mjs`
+
+### 3. Hasil Pengujian
+- **Frontend:**
+  - `npx.cmd next typegen`: exit `0` (`Types generated successfully`)
+  - `npx.cmd tsc --noEmit --incremental false`: exit `0` (`0` errors)
+  - `npm.cmd run lint`: exit `0` (`0` errors, `0` warnings)
+  - `node --test test\*.test.mjs`: **43 passed, 0 failed, 0 skipped** across **13 suites** (`1906.6829ms`).
+- **Backend:** Tidak ada perubahan kode backend maupun migrasi database.
+
+### 4. Referensi Commit Git & Status Push
+- **Backend (`main`, lokal):** Dokumen progres diperbarui setelah `4fbc817` (Status Push: **`BLOCKED — NO REMOTE CONFIGURED`**).
+- **Frontend (`main` → `origin/main`):** **`e6069e2`** (`e6069e286723d83822f9b71cd698a270891f8f9c`) — **Berhasil Push** (`ade4cdf..e6069e2 main -> main`, `HEAD` sinkron dengan `origin/main`).
