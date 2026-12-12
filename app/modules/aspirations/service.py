@@ -96,6 +96,14 @@ _KODE_AKSES_NOTICE = (
     "Simpan nomor tiket dan kode akses rahasia ini. Kode akses hanya ditampilkan satu kali "
     "dan berlaku hingga 30 hari setelah aspirasi selesai."
 )
+_VALID_PUBLIC_FEED_STATUSES: dict[str, str] = {
+    "menunggu verifikasi": "Menunggu Verifikasi",
+    "diverifikasi": "Diverifikasi",
+    "dalam penanganan": "Dalam Penanganan",
+    "menunggu tindak lanjut": "Menunggu Tindak Lanjut",
+    "selesai": "Selesai",
+    "ditolak": "Ditolak",
+}
 _INITIAL_TIMELINE_NOTE = (
     "Aspirasi berhasil diterima dan masuk ke antrean verifikasi Komisi I DPM UMS."
 )
@@ -371,37 +379,33 @@ class AspirationService:
                 "program_studi_id": prodi_id,
             }
 
-        # Model 2: Non-Anonymous WITHOUT Login (strict mandatory Nama, NIM, matching UMS Email, WA)
-        if not payload.nama_pelapor or len(payload.nama_pelapor) < 2:
-            raise ValidationException(
-                message="Nama lengkap wajib diisi minimal 2 karakter untuk pengajuan non-anonim.",
-                code="VALIDATION_ERROR",
-            )
-        if not payload.nim_pelapor:
-            raise ValidationException(
-                message="NIM wajib diisi untuk pengajuan non-anonim tanpa login.",
-                code="VALIDATION_ERROR",
-            )
-        nim_clean = _validate_nim(payload.nim_pelapor)
+        # Model 2: Non-Anonymous WITHOUT Login (all identity & contact fields optional;
+        # validate format if supplied and enforce email-NIM local-part match when both exist)
+        nama_clean: Optional[str] = None
+        if payload.nama_pelapor is not None:
+            if len(payload.nama_pelapor) < 2:
+                raise ValidationException(
+                    message="Nama lengkap minimal 2 karakter jika diisi.",
+                    code="VALIDATION_ERROR",
+                )
+            nama_clean = payload.nama_pelapor
 
-        if not payload.email_pelapor:
-            raise ValidationException(
-                message="Email mahasiswa UMS wajib diisi untuk pengajuan non-anonim tanpa login.",
-                code="INVALID_STUDENT_EMAIL",
-            )
-        email_clean, email_local_nim = _validate_student_email(payload.email_pelapor)
-        if email_local_nim != nim_clean.lower():
-            raise ValidationException(
-                message="NIM pada email mahasiswa tidak sesuai dengan NIM yang diinput.",
-                code="EMAIL_NIM_MISMATCH",
-            )
+        nim_clean: Optional[str] = None
+        if payload.nim_pelapor is not None:
+            nim_clean = _validate_nim(payload.nim_pelapor)
 
-        if not payload.whatsapp_pelapor:
-            raise ValidationException(
-                message="Nomor WhatsApp aktif wajib diisi untuk pengajuan non-anonim tanpa login.",
-                code="VALIDATION_ERROR",
-            )
-        wa_clean = _validate_whatsapp(payload.whatsapp_pelapor)
+        email_clean: Optional[str] = None
+        if payload.email_pelapor is not None:
+            email_clean, email_local_nim = _validate_student_email(payload.email_pelapor)
+            if nim_clean is not None and email_local_nim != nim_clean.lower():
+                raise ValidationException(
+                    message="NIM pada email mahasiswa tidak sesuai dengan NIM yang diinput.",
+                    code="EMAIL_NIM_MISMATCH",
+                )
+
+        wa_clean: Optional[str] = None
+        if payload.whatsapp_pelapor is not None:
+            wa_clean = _validate_whatsapp(payload.whatsapp_pelapor)
 
         fakultas_id, prodi_id = await cls._validate_and_resolve_faculty_prodi(
             session,
@@ -411,7 +415,7 @@ class AspirationService:
         return {
             "mode_identitas": ModeIdentitas.TERIDENTIFIKASI,
             "pelapor_id": None,
-            "nama_pelapor": payload.nama_pelapor,
+            "nama_pelapor": nama_clean,
             "nim_pelapor": nim_clean,
             "email_pelapor": email_clean,
             "whatsapp_pelapor": wa_clean,
@@ -677,7 +681,6 @@ class AspirationService:
                 kode_pelacakan=aspiration.kode_pelacakan,
                 judul=aspiration.judul,
                 kategori=aspiration.kategori.nama if aspiration.kategori is not None else None,
-                unit_tujuan=aspiration.unit_tujuan,
                 status=aspiration.status.value,
                 status_verifikasi=aspiration.status_verifikasi.value,
                 status_publik=status_publik,
@@ -702,12 +705,41 @@ class AspirationService:
         *,
         page: int,
         limit: int,
+        search: Optional[str] = None,
+        status: Optional[str] = None,
+        category_id: Optional[int] = None,
+        year: Optional[int] = None,
     ) -> PublicFeedListResponse:
-        """Return paginated published (`is_publik=True`) aspirations showing Commission I workflow only."""
+        """Return paginated published (`is_publik=True`) aspirations without PII or internal unit_tujuan."""
+        search_clean = search.strip() if isinstance(search, str) and search.strip() else None
+
+        status_canonical: Optional[str] = None
+        if isinstance(status, str) and status.strip():
+            key = status.strip().lower()
+            status_canonical = _VALID_PUBLIC_FEED_STATUSES.get(key)
+            if status_canonical is None:
+                raise ValidationException(
+                    message=(
+                        "Filter status tidak valid. Gunakan: Menunggu Verifikasi, "
+                        "Diverifikasi, Dalam Penanganan, Menunggu Tindak Lanjut, Selesai, atau Ditolak."
+                    ),
+                    code="VALIDATION_ERROR",
+                )
+
+        if year is not None and (year < 2000 or year > 2100):
+            raise ValidationException(
+                message="Parameter filter tahun tidak valid.",
+                code="VALIDATION_ERROR",
+            )
+
         records, total_items = await AspirationRepository.list_published_public(
             session,
             page=page,
             limit=limit,
+            search=search_clean,
+            status_publik=status_canonical,
+            category_id=category_id,
+            year=year,
         )
         items: List[PublicFeedItemResponse] = []
         for asp in records:
@@ -721,7 +753,6 @@ class AspirationService:
                     kode_pelacakan=asp.kode_pelacakan,
                     judul=asp.judul,
                     kategori=asp.kategori.nama if asp.kategori is not None else None,
-                    unit_tujuan=asp.unit_tujuan,
                     status=asp.status.value,
                     status_verifikasi=asp.status_verifikasi.value,
                     status_publik=status_publik,

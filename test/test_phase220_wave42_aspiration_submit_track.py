@@ -35,6 +35,7 @@ from app.core.security import hash_access_code, hash_password, verify_access_cod
 from app.models import (
     Aspirasi,
     Fakultas,
+    Kategori,
     Lampiran,
     LokasiKejadian,
     ModeIdentitas,
@@ -1598,5 +1599,237 @@ def test_wave42_public_statistics_aggregates_period_utc_and_zero_pii(
                 )
                 assert r_bad.status_code == 400, f"Expected 400 for period={bad_period!r}"
                 assert r_bad.json()["code"] == "INVALID_PERIOD"
+    finally:
+        _cleanup_aspirations_and_masters(isolated_test_db)
+
+
+def test_wave42_model2_optional_identity_and_partial_validation(
+    isolated_test_db: TestDatabaseContext,
+) -> None:
+    """GAP-01: Model 2 (Non-Anonim Tanpa Login) treats all identity & contact fields as optional."""
+    _reset_limiter()
+    _cleanup_aspirations_and_masters(isolated_test_db)
+    app = _build_test_app(isolated_test_db)
+
+    try:
+        with TestClient(app) as client:
+            # 1. Submit non-anonymous without login and WITHOUT any identity/contact fields -> 201
+            res_empty = client.post(
+                "/api/v1/public/aspirations",
+                json={
+                    "judul": "Keluhan jadwal praktikum laboratorium komputer malam",
+                    "isi": "Jadwal praktikum malam sering bentrok dengan kelas pengganti mahasiswa semester lima.",
+                    "is_anonymous": False,
+                    "captcha_token": "ok-token",
+                },
+            )
+            assert res_empty.status_code == 201, res_empty.text
+            body_empty = res_empty.json()
+            assert body_empty["is_anonymous"] is False
+            assert body_empty["kode_akses"] is not None
+
+            # 2. Submit Model 2 with partial identity (only nama + email without NIM) -> 201
+            res_partial = client.post(
+                "/api/v1/public/aspirations",
+                json={
+                    "judul": "Usulan penambahan jam layanan perpustakaan saat UTS",
+                    "isi": "Mahasiswa membutuhkan perpanjangan jam baca perpustakaan hingga pukul sembilan malam saat UTS.",
+                    "is_anonymous": False,
+                    "nama_pelapor": "Sari Dewi",
+                    "email_pelapor": "l200230321@student.ums.ac.id",
+                    "captcha_token": "ok-token",
+                },
+            )
+            assert res_partial.status_code == 201, res_partial.text
+
+            # 3. Short nama_pelapor (< 2 chars) if provided -> 422
+            res_short_name = client.post(
+                "/api/v1/public/aspirations",
+                json={
+                    "judul": "Pengujian panjang nama pelapor non anonim opsional",
+                    "isi": "Menguji bahwa nama satu karakter tetap ditolak apabila diisi pada model dua.",
+                    "is_anonymous": False,
+                    "nama_pelapor": "X",
+                    "captcha_token": "ok-token",
+                },
+            )
+            assert res_short_name.status_code == 422
+
+            # 4. Dashboard intake list projects missing nama_pelapor safely as "Mahasiswa UMS"
+            _login_client(
+                client,
+                settings.SEED_COORDINATOR_EMAIL,
+                settings.SEED_COORDINATOR_PASSWORD,
+            )
+            r_dash = client.get(
+                "/api/v1/dashboard/aspirations",
+                params={"search": body_empty["kode_pelacakan"]},
+            )
+            assert r_dash.status_code == 200, r_dash.text
+            dash_items = r_dash.json()["data"]
+            assert len(dash_items) == 1
+            assert dash_items[0]["pelapor"]["label_pelapor"] == "Mahasiswa UMS"
+            assert dash_items[0]["pelapor"]["nama_pelapor"] is None
+
+        async def _check_db(session: AsyncSession) -> None:
+            row = (
+                await session.execute(
+                    select(Aspirasi).where(Aspirasi.kode_pelacakan == body_empty["kode_pelacakan"])
+                )
+            ).scalar_one()
+            assert row.mode_identitas == ModeIdentitas.TERIDENTIFIKASI
+            assert row.pelapor_id is None
+            assert row.nama_pelapor is None
+            assert row.nim_pelapor is None
+            assert row.email_pelapor is None
+            assert row.whatsapp_pelapor is None
+
+        isolated_test_db.run_sync(_check_db)
+    finally:
+        _cleanup_aspirations_and_masters(isolated_test_db)
+
+
+def test_wave42_public_feed_filters_and_strict_unit_tujuan_exclusion(
+    isolated_test_db: TestDatabaseContext,
+) -> None:
+    """GAP-03: Public feed/tracking exclude `unit_tujuan` key; feed supports safe filters without PII leak."""
+    _reset_limiter()
+    _cleanup_aspirations_and_masters(isolated_test_db)
+    app = _build_test_app(isolated_test_db)
+
+    async def _seed_feed_rows(session: AsyncSession) -> tuple[int, int, str, str]:
+        async with session.begin():
+            cats = (
+                await session.execute(select(Kategori).where(Kategori.deleted_at.is_(None)).order_by(Kategori.id.asc()))
+            ).scalars().all()
+            cat1_id = int(cats[0].id)
+            cat2_id = int(cats[1].id)
+            raw_code = "PUBFEED-SECRET-CODE-99"
+            code_hash = hash_access_code(raw_code)
+
+            row1 = Aspirasi(
+                kode_pelacakan="ASP-UMS-2026-PUBF0001",
+                judul="Perbaikan Atap Koridor Fakultas Teknik",
+                isi="ISI_INTERNAL_RAHASIA_SATU atap bocor di gedung utama saat hujan deras turun.",
+                mode_identitas=ModeIdentitas.TERIDENTIFIKASI,
+                nama_pelapor="Budi Rahasia",
+                nim_pelapor="L200239901",
+                email_pelapor="l200239901@student.ums.ac.id",
+                kategori_id=cat1_id,
+                unit_tujuan="Direktorat Keuangan",
+                status_verifikasi=StatusVerifikasi.DITERIMA,
+                status=StatusAspirasi.SELESAI,
+                is_publik=True,
+                kode_akses_hash=code_hash,
+                created_at=datetime(2026, 4, 10, 8, 0, 0),
+                selesai_pada=datetime.now(timezone.utc).replace(tzinfo=None),
+            )
+            row2 = Aspirasi(
+                kode_pelacakan="ASP-UMS-2025-PUBF0002",
+                judul="Kuota Sistem KRS Online Lambat",
+                isi="Server KRS sering lambat ketika masa pengisian kartu rencana studi dibuka.",
+                mode_identitas=ModeIdentitas.ANONIM,
+                kategori_id=cat2_id,
+                unit_tujuan="Direktorat Sistem dan Teknologi Informasi",
+                status_verifikasi=StatusVerifikasi.DITERUSKAN_KASUS,
+                status=StatusAspirasi.DITINDAKLANJUTI,
+                is_publik=True,
+                created_at=datetime(2025, 9, 15, 8, 0, 0),
+            )
+            row3_hidden = Aspirasi(
+                kode_pelacakan="ASP-UMS-2026-PRIV0003",
+                judul="Aspirasi Privat Tidak Dipublikasikan",
+                isi="Tidak boleh tampil di feed publik walaupun dicari lewat search parameter.",
+                mode_identitas=ModeIdentitas.ANONIM,
+                kategori_id=cat1_id,
+                unit_tujuan="Direktorat Keuangan",
+                status_verifikasi=StatusVerifikasi.DITERIMA,
+                status=StatusAspirasi.SELESAI,
+                is_publik=False,
+                created_at=datetime(2026, 5, 1, 8, 0, 0),
+            )
+            session.add_all([row1, row2, row3_hidden])
+            await session.flush()
+            return cat1_id, cat2_id, raw_code, str(row1.id)
+
+    cat1_id, cat2_id, raw_code, row1_id = isolated_test_db.run_sync(_seed_feed_rows)
+
+    try:
+        with TestClient(app) as client:
+            # 1. Public feed strictly excludes `unit_tujuan` key & any unit value
+            r_all = client.get("/api/v1/public/aspirations")
+            assert r_all.status_code == 200, r_all.text
+            all_json = r_all.json()
+            assert all_json["meta"]["total_items"] == 2
+            for item in all_json["data"]:
+                assert "unit_tujuan" not in item
+            dumped_feed = json.dumps(all_json)
+            assert "unit_tujuan" not in dumped_feed
+            assert "Direktorat Keuangan" not in dumped_feed
+            assert "Direktorat Sistem dan Teknologi Informasi" not in dumped_feed
+            assert "Budi Rahasia" not in dumped_feed
+            assert "L200239901" not in dumped_feed
+            assert "ASP-UMS-2026-PRIV0003" not in dumped_feed
+
+            # 2. Tracking response strictly excludes `unit_tujuan` key
+            r_track = client.post(
+                "/api/v1/public/aspirations/track",
+                json={
+                    "kode_pelacakan": "ASP-UMS-2026-PUBF0001",
+                    "kode_akses": raw_code,
+                },
+            )
+            assert r_track.status_code == 200, r_track.text
+            track_json = r_track.json()
+            assert "unit_tujuan" not in track_json["item"]
+            assert "unit_tujuan" not in json.dumps(track_json)
+            assert "Direktorat Keuangan" not in json.dumps(track_json)
+            assert len(track_json["item"]["status_publik"]) > 0
+
+            # 3. Search filters by title/ticket ONLY (never private row, never reporter PII, never isi, never unit_tujuan)
+            r_search_title = client.get(
+                "/api/v1/public/aspirations",
+                params={"search": "Atap Koridor"},
+            )
+            assert r_search_title.status_code == 200
+            assert r_search_title.json()["meta"]["total_items"] == 1
+            assert r_search_title.json()["data"][0]["kode_pelacakan"] == "ASP-UMS-2026-PUBF0001"
+
+            for sensitive_q in (
+                "Budi Rahasia",
+                "L200239901",
+                "Direktorat Keuangan",
+                "ISI_INTERNAL_RAHASIA_SATU",
+                "ASP-UMS-2026-PRIV0003",
+            ):
+                r_oracle = client.get("/api/v1/public/aspirations", params={"search": sensitive_q})
+                assert r_oracle.status_code == 200
+                assert r_oracle.json()["meta"]["total_items"] == 0
+
+            # 4. Filter by status, category_id, year, and reject invalid status
+            r_status = client.get("/api/v1/public/aspirations", params={"status": "Selesai"})
+            assert r_status.status_code == 200
+            assert [it["kode_pelacakan"] for it in r_status.json()["data"]] == ["ASP-UMS-2026-PUBF0001"]
+
+            r_cat = client.get("/api/v1/public/aspirations", params={"category_id": cat2_id})
+            assert r_cat.status_code == 200
+            assert [it["kode_pelacakan"] for it in r_cat.json()["data"]] == ["ASP-UMS-2025-PUBF0002"]
+
+            r_year = client.get("/api/v1/public/aspirations", params={"year": 2025})
+            assert r_year.status_code == 200
+            assert [it["kode_pelacakan"] for it in r_year.json()["data"]] == ["ASP-UMS-2025-PUBF0002"]
+
+            r_bad_status = client.get("/api/v1/public/aspirations", params={"status": "InvalidStatus"})
+            assert r_bad_status.status_code == 422
+
+            # 5. Internal dashboard endpoint STILL accesses unit_tujuan with proper permission
+            _login_client(
+                client,
+                settings.SEED_COORDINATOR_EMAIL,
+                settings.SEED_COORDINATOR_PASSWORD,
+            )
+            r_internal = client.get(f"/api/v1/dashboard/aspirations/{row1_id}")
+            assert r_internal.status_code == 200, r_internal.text
+            assert r_internal.json()["item"]["unit_tujuan"] == "Direktorat Keuangan"
     finally:
         _cleanup_aspirations_and_masters(isolated_test_db)

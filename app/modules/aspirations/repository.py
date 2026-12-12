@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import case, func, or_, select, text
+from sqlalchemy import and_, case, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -23,6 +23,47 @@ def _naive_utc(dt: Optional[datetime]) -> Optional[datetime]:
     if dt.tzinfo is not None:
         return dt.astimezone(timezone.utc).replace(tzinfo=None)
     return dt
+
+
+def _build_public_status_filter_clause(status_publik: str):
+    """Map canonical public status label strictly to SQL filter matching map_public_status_and_progress."""
+    if status_publik == "Ditolak":
+        return or_(
+            Aspirasi.status == StatusAspirasi.DITOLAK,
+            Aspirasi.status_verifikasi == StatusVerifikasi.DITOLAK,
+        )
+    if status_publik == "Selesai":
+        return and_(
+            Aspirasi.status == StatusAspirasi.SELESAI,
+            Aspirasi.status_verifikasi != StatusVerifikasi.DITOLAK,
+        )
+    if status_publik == "Menunggu Tindak Lanjut":
+        return and_(
+            Aspirasi.status == StatusAspirasi.MENUNGGU_TANGGAPAN,
+            Aspirasi.status_verifikasi != StatusVerifikasi.DITOLAK,
+        )
+    if status_publik == "Dalam Penanganan":
+        return and_(
+            Aspirasi.status.in_((StatusAspirasi.DITINJAU, StatusAspirasi.DITINDAKLANJUTI)),
+            Aspirasi.status_verifikasi != StatusVerifikasi.DITOLAK,
+        )
+    if status_publik == "Diverifikasi":
+        return and_(
+            Aspirasi.status == StatusAspirasi.DITERIMA,
+            Aspirasi.status_verifikasi == StatusVerifikasi.DITERIMA,
+        )
+    # Default: "Menunggu Verifikasi"
+    return and_(
+        Aspirasi.status == StatusAspirasi.DITERIMA,
+        Aspirasi.status_verifikasi.in_(
+            (StatusVerifikasi.MENUNGGU_VERIFIKASI, StatusVerifikasi.BUTUH_INFO)
+        ),
+    )
+
+
+def _escape_like_pattern(raw: str) -> str:
+    escaped = raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
 
 
 class CategoryRepository:
@@ -127,12 +168,35 @@ class AspirationRepository:
         *,
         page: int,
         limit: int,
+        search: Optional[str] = None,
+        status_publik: Optional[str] = None,
+        category_id: Optional[int] = None,
+        year: Optional[int] = None,
     ) -> tuple[List[Aspirasi], int]:
-        """List strictly published (`is_publik=True`), non-deleted aspirations ordered newest first."""
-        conditions = [
+        """List strictly published (`is_publik=True`), non-deleted aspirations with safe filters."""
+        conditions: list[Any] = [
             Aspirasi.is_publik.is_(True),
             Aspirasi.deleted_at.is_(None),
         ]
+        if search:
+            # Restrict public search strictly to ticket code and public title (zero PII/unit_tujuan/isi oracle)
+            pattern = _escape_like_pattern(search)
+            conditions.append(
+                or_(
+                    Aspirasi.kode_pelacakan.ilike(pattern, escape="\\"),
+                    Aspirasi.judul.ilike(pattern, escape="\\"),
+                )
+            )
+        if status_publik:
+            conditions.append(_build_public_status_filter_clause(status_publik))
+        if category_id is not None:
+            conditions.append(Aspirasi.kategori_id == category_id)
+        if year is not None:
+            year_start = datetime(year, 1, 1)
+            year_end = datetime(year + 1, 1, 1)
+            conditions.append(Aspirasi.created_at >= year_start)
+            conditions.append(Aspirasi.created_at < year_end)
+
         count_stmt = select(func.count(Aspirasi.id)).where(*conditions)
         total_items = int((await session.execute(count_stmt)).scalar_one() or 0)
 

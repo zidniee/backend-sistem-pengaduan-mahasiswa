@@ -702,7 +702,7 @@ Field yang dikembalikan pada `/login`, `/refresh`, dan `/me`:
 | `POST` | `/api/v1/public/aspirations` | Pengajuan aspirasi (3 model pengiriman) + verifikasi CAPTCHA Cloudflare Turnstile + upload biner opsional ≤ 5 MB + simpan `ip_pengirim_hash` (retensi 30h) + pemicu inferensi ML (*graceful degradation*) + terbitkan nomor tiket (& `kode_akses` 1x bila tanpa login). | Publik / Opsional sesi login + CSRF bila login; RL `5/15minute` | **`[Implemented]`** (`DECIDED`) |
 | `POST` | `/api/v1/public/aspirations/track` | Pelacakan 2 faktor tanpa login dengan body JSON `{ kode_pelacakan, kode_akses }` (verifikasi hash *constant-time*, aktif hingga `Selesai + 30 hari`). | Publik; RL `30/minute` + batas gagal per tiket | **`[Implemented]`** (`DECIDED` 2 faktor · `PROPOSED` metode `POST`) |
 | `GET` | `/api/v1/my/aspirations` & `/{id}` | Daftar (`{ data, meta }`) & detail riwayat aspirasi permanen milik mahasiswa yang login (`pelapor_id == current_user.id`, termasuk kiriman anonim milik sendiri). | `CurrentUser` (`mahasiswa`/`anggota`/`koordinator`) | **`[Implemented]`** (`DECIDED` riwayat permanen) |
-| `GET` | `/api/v1/public/aspirations` | Publikasi aduan (`/aspirasi/progres`): hanya baris **`is_publik = true`** terpaginasi (`{ data, meta }`), fokus pada *workflow tracking* tindakan Komisi I (`tampil_publik = true`), nol PII/email/WA/kode akses/info rahasia. | Publik; RL global | **`[Implemented]`** (`DECIDED`) |
+| `GET` | `/api/v1/public/aspirations` | Publikasi aduan (`/aspirasi/progres`): hanya baris **`is_publik = true`** terpaginasi (`{ data, meta }`), mendukung filter opsional (`search` pada kode tiket/judul, `status`, `category_id`, `year`), fokus pada *workflow tracking* tindakan Komisi I (`tampil_publik = true`), nol PII/email/WA/kode akses/Unit Tujuan internal/info rahasia. | Publik; RL global | **`[Implemented]`** (`DECIDED`) |
 | `GET` | `/api/v1/public/aspirations/statistics` | Statistik agregat publik (`/aspirasi/statistik`), mendukung query opsional `?period=` (`all` [default], `YYYY`, `YYYY-MM`, perhitungan UTC, ketat `400 INVALID_PERIOD`), zero PII & zero teks mentah `lokasi_lainnya`. | Publik; RL global | **`[Implemented]`** (`DECIDED`) |
 | `POST` | `/api/v1/public/aspirations/{ticketCode}/survey` | Survei kepuasan (bintang `1..5` + ulasan opsional) maks. 1x pasca-`Selesai`. Diverifikasi via sesi akun (`pelapor_id == user.id` + CSRF) atau `kode_akses` dalam 30 hari pasca-`Selesai`. | Pemilik terverifikasi (Akun atau Tiket + Kode Akses) | **`[Implemented]`** (`DECIDED` resolusi `OPEN-04`) |
 
@@ -715,7 +715,7 @@ Field yang dikembalikan pada `/login`, `/refresh`, dan `/me`:
   - `tanggal_kejadian?` (`date`, opsional, `<= hari ini`; bila kosong mengacu `created_at`).
   - `is_anonymous` (`boolean`, default `false`).
   - **Model 1 — Anonim (`is_anonymous = true`):** `email_pelapor?` (opsional, bila diisi wajib format `nim@student.ums.ac.id`), `whatsapp_pelapor?` (opsional); `nama_pelapor`, `nim_pelapor`, `fakultas_id`, `program_studi_id` boleh `null`. Bila pengguna login + anonim, `pelapor_id` tetap terisi namun identitas pribadi disensor dari petugas/API/ekspor/dashboard.
-  - **Model 2 — Non-Anonim Tanpa Login (`is_anonymous = false`, tanpa sesi):** Wajib `nama_pelapor`, `nim_pelapor`, `email_pelapor` (`nim@student.ums.ac.id` dan local-part wajib cocok dengan `nim_pelapor`), `whatsapp_pelapor`; `fakultas_id` & `program_studi_id` opsional (bila keduanya diisi wajib konsisten).
+  - **Model 2 — Non-Anonim Tanpa Login (`is_anonymous = false`, tanpa sesi):** Seluruh field identitas & kontak bersifat **opsional** (`nama_pelapor`, `nim_pelapor`, `email_pelapor`, `whatsapp_pelapor`, `fakultas_id`, `program_studi_id`); apabila diisi tetap divalidasi formatnya (`email_pelapor` format `nim@student.ums.ac.id`, konsisten dengan `nim_pelapor` bila keduanya diisi, serta konsistensi aktif `fakultas_id`/`program_studi_id`).
   - **Model 3 — Non-Anonim Dengan Login (`is_anonymous = false`, cookie sesi + CSRF valid):** Identitas & kontak di-autofill otomatis dari profil akun pendaftaran (`pelapor_id = user.id`).
   - `attachment?` (file biner opsional, ≤ `5 MB`, ekstensi `jpg/jpeg/png/webp/pdf` + verifikasi *magic bytes*, disimpan UUID privat di luar webroot).
 - **Contoh Response Target `201 Created` (Pengiriman Tanpa Login) `[Contoh Data Fiktif]`:**
@@ -740,7 +740,7 @@ Field yang dikembalikan pada `/login`, `/refresh`, dan `/me`:
 
 #### C. Spesifikasi Kontrak `POST /api/v1/public/aspirations/track` (`[Implemented — PROPOSED Metode POST]`)
 - **Request Body:** `{ "kode_pelacakan": "ASP-UMS-2026-0001", "kode_akses": "KODE-ACAK-SATU-KALI-CONTOH" }`.
-- **Perilaku Keamanan:** Verifikasi *constant-time* terhadap `kode_akses_hash`, menolak bila kedaluwarsa (`NOW_UTC > selesai_pada + 30 hari` → `410 ACCESS_CODE_EXPIRED`), menolak pasangan salah (`401 ACCESS_CODE_INVALID` / `404 TICKET_NOT_FOUND` seragam atau terkontrol tanpa log `kode_akses`), dan tidak pernah mengembalikan identitas pelapor, email, WhatsApp, `kode_akses_hash`, `ip_pengirim_hash`, catatan internal (`tampil_publik = false`), maupun prediksi ML mentah.
+- **Perilaku Keamanan:** Verifikasi *constant-time* terhadap `kode_akses_hash`, menolak bila kedaluwarsa (`NOW_UTC > selesai_pada + 30 hari` → `410 ACCESS_CODE_EXPIRED`), menolak pasangan salah (`401 ACCESS_CODE_INVALID` / `404 TICKET_NOT_FOUND` seragam atau terkontrol tanpa log `kode_akses`), dan tidak pernah mengembalikan identitas pelapor, email, WhatsApp, **`unit_tujuan` internal**, `kode_akses_hash`, `ip_pengirim_hash`, catatan internal (`tampil_publik = false`), maupun prediksi ML mentah.
 - **Contoh Response Target `200 OK` `[Contoh Data Fiktif]`:**
 ```json
 {
@@ -748,7 +748,6 @@ Field yang dikembalikan pada `/login`, `/refresh`, dan `/me`:
     "kode_pelacakan": "ASP-UMS-2026-0001",
     "judul": "Contoh Ringkasan Aspirasi",
     "kategori": null,
-    "unit_tujuan": null,
     "status": "Diterima",
     "status_verifikasi": "menunggu_verifikasi",
     "status_publik": "Menunggu Verifikasi",

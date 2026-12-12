@@ -297,10 +297,11 @@ async def submit_public_aspiration_survey(
     summary="Daftar publikasi aduan disetujui (is_publik=true)",
     description=(
         "Menampilkan daftar terpaginasi aspirasi yang secara eksplisit disetujui untuk publikasi "
-        "(`is_publik=true`), berfokus pada workflow tracking tindakan Komisi I (`tampil_publik=true`), "
-        "tanpa identitas pelapor, kontak, maupun kode akses."
+        "(`is_publik=true`), mendukung filter aman (`search` pada kode tiket/judul, `status`, "
+        "`category_id`, `year`), tanpa identitas pelapor, kontak, kode akses, maupun Unit Tujuan internal."
     ),
     responses={
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {"model": ApiErrorResponse},
         status.HTTP_429_TOO_MANY_REQUESTS: {"model": ApiErrorResponse},
         status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ApiErrorResponse},
         status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ApiErrorResponse},
@@ -310,9 +311,39 @@ async def list_published_public_aspirations(
     db: DatabaseSession,
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=10, ge=1, le=50),
+    search: Optional[str] = Query(
+        default=None,
+        max_length=150,
+        description="Pencarian aman hanya pada kode tiket atau judul aspirasi publik",
+    ),
+    status_filter: Optional[str] = Query(
+        default=None,
+        alias="status",
+        max_length=40,
+        description="Filter status publik (Menunggu Verifikasi, Diverifikasi, Dalam Penanganan, Menunggu Tindak Lanjut, Selesai, Ditolak)",
+    ),
+    category_id: Optional[int] = Query(
+        default=None,
+        ge=1,
+        description="Filter ID kategori aspirasi",
+    ),
+    year: Optional[int] = Query(
+        default=None,
+        ge=2000,
+        le=2100,
+        description="Filter tahun pengajuan (UTC)",
+    ),
 ) -> PublicFeedListResponse:
     """List strictly published public aspirations with sanitized Commission I timeline."""
-    return await AspirationService.list_public_published(db, page=page, limit=limit)
+    return await AspirationService.list_public_published(
+        db,
+        page=page,
+        limit=limit,
+        search=search,
+        status=status_filter,
+        category_id=category_id,
+        year=year,
+    )
 
 
 @my_router.get(

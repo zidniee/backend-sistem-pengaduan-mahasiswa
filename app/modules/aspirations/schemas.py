@@ -190,12 +190,11 @@ class PublicTimelineItemResponse(BaseModel):
 
 
 class PublicTrackItemResponse(BaseModel):
-    """Sanitized aspiration progress view without any PII, access code, or internal metadata."""
+    """Sanitized aspiration progress view without any PII, access code, internal unit_tujuan, or internal metadata."""
 
     kode_pelacakan: str
     judul: str
     kategori: Optional[str] = None
-    unit_tujuan: Optional[str] = None
     status: str
     status_verifikasi: str
     status_publik: str
@@ -216,12 +215,11 @@ class PublicTrackResponse(BaseModel):
 
 
 class PublicFeedItemResponse(BaseModel):
-    """Published aspiration item for GET /api/v1/public/aspirations (is_publik=True only, zero PII)."""
+    """Published aspiration item for GET /api/v1/public/aspirations (is_publik=True only, zero PII & zero internal unit_tujuan)."""
 
     kode_pelacakan: str
     judul: str
     kategori: Optional[str] = None
-    unit_tujuan: Optional[str] = None
     status: str
     status_verifikasi: str
     status_publik: str

@@ -58,7 +58,7 @@ Sistem mendukung tepat **3 model pengiriman** dengan perilaku identitas dan pela
 | Model Pengiriman | Kondisi Autentikasi | `is_anonymous` | `pelapor_id` (`user_id`) | Sumber Identitas | Mekanisme Pelacakan |
 | :--- | :---: | :---: | :---: | :--- | :--- |
 | **Model 1 — Anonim** | Tanpa login **atau** sudah login | `true` | `NULL` (tanpa login) atau `user.id` (bila login) | UI hanya tampilkan **Email** & **WhatsApp** (keduanya **opsional**) | Tanpa login: **Nomor Tiket + Kode Akses Rahasia** (aktif hingga `Selesai + 30 hari`). Bila login: tersimpan permanen di akunnya. |
-| **Model 2 — Non-Anonim Tanpa Login** | Tanpa login | `false` | `NULL` | Diisi manual oleh mahasiswa di formulir | **Nomor Tiket + Kode Akses Rahasia** (aktif hingga `Selesai + 30 hari`). |
+| **Model 2 — Non-Anonim Tanpa Login** | Tanpa login | `false` | `NULL` | Diisi opsional oleh mahasiswa di formulir | **Nomor Tiket + Kode Akses Rahasia** (aktif hingga `Selesai + 30 hari`). |
 | **Model 3 — Non-Anonim Dengan Login** | Sudah login (cookie sesi + CSRF valid) | `false` | `user.id` | **Auto-fill otomatis** dari data pendaftaran / profil akun mahasiswa (tidak perlu mengetik ulang) | **Riwayat permanen pada akun mahasiswa** (`pelapor_id`), tanpa batas kedaluwarsa 30 hari. |
 
 > [!NOTE]
@@ -69,10 +69,10 @@ Sistem mendukung tepat **3 model pengiriman** dengan perilaku identitas dan pela
 
 | Field Identitas / Kontak | Model 2: Non-Anonim Tanpa Login | Model 3: Non-Anonim Dengan Login | Model 1: Anonim (`is_anonymous = true`) | Aturan Validasi Backend |
 | :--- | :---: | :---: | :---: | :--- |
-| **Nama lengkap** | **Wajib** | Auto-fill dari profil akun | Opsional / tidak tampil di UI (`NULL` diizinkan) | Min. 2, maks. 150 karakter bila diisi. |
-| **NIM** | **Wajib** | Auto-fill dari profil akun | Opsional / tidak tampil di UI (`NULL` diizinkan) | Format resmi NIM UMS (`3–30` karakter alfanumerik aman). Pada mode non-anonim **wajib sesuai** dengan bagian `<nim>` pada email `<nim>@student.ums.ac.id` (*case-insensitive*). |
-| **Email mahasiswa UMS** | **Wajib** | Auto-fill dari profil akun | **Opsional** (tampil di UI, boleh dikosongkan/`NULL`) | Bila diisi (wajib pada non-anonim; sukarela pada anonim), wajib mengikuti format resmi **`nim@student.ums.ac.id`**. |
-| **Nomor WhatsApp aktif** | **Wajib** | Auto-fill dari profil akun | **Opsional** (tampil di UI, boleh dikosongkan/`NULL`) | Bila diisi, nomor telepon/WhatsApp valid (`8–30` karakter digit/`+`/`-`/spasi). |
+| **Nama lengkap** | **Opsional** (`NULL` diizinkan) | Auto-fill dari profil akun | Opsional / tidak tampil di UI (`NULL` diizinkan) | Min. 2, maks. 150 karakter bila diisi. |
+| **NIM** | **Opsional** (`NULL` diizinkan) | Auto-fill dari profil akun | Opsional / tidak tampil di UI (`NULL` diizinkan) | Format resmi NIM UMS (`3–30` karakter alfanumerik aman) bila diisi. Bila NIM dan email mahasiswa keduanya diisi pada mode non-anonim, bagian `<nim>` harus cocok (*case-insensitive*). |
+| **Email mahasiswa UMS** | **Opsional** (`NULL` diizinkan) | Auto-fill dari profil akun | **Opsional** (tampil di UI, boleh dikosongkan/`NULL`) | Bila diisi (pada non-anonim maupun anonim), wajib mengikuti format resmi **`nim@student.ums.ac.id`**. |
+| **Nomor WhatsApp aktif** | **Opsional** (`NULL` diizinkan) | Auto-fill dari profil akun | **Opsional** (tampil di UI, boleh dikosongkan/`NULL`) | Bila diisi, nomor telepon/WhatsApp valid (`8–30` karakter digit/`+`/`-`/spasi). |
 | **Fakultas** | **Opsional** (`NULL` diizinkan) | Auto-fill / opsional | Opsional / tidak tampil di UI (`NULL` diizinkan) | Relasi ke master data `fakultas` (`fakultas_id` aktif & non-deleted); bukan syarat wajib pengajuan. |
 | **Program studi** | **Opsional** (`NULL` diizinkan) | Auto-fill / opsional | Opsional / tidak tampil di UI (`NULL` diizinkan) | Relasi ke master data `program_studi` (`program_studi_id` aktif & non-deleted); jika `fakultas_id` juga diisi, wajib memenuhi `program_studi.fakultas_id == fakultas_id`. |
 
@@ -85,7 +85,7 @@ Sistem mendukung tepat **3 model pengiriman** dengan perilaku identitas dan pela
 | `pilihan_lokasi` (`lokasi_id` / `lokasi_lainnya`) | **Opsional diisi mahasiswa** (3 pilihan eksklusif) | `DECIDED` (konsep) · `PROPOSED` (kolom) | Lihat aturan mutual-exclusivity §5.2 | Target Tahap 3: `aspirasi.lokasi_id` (`FK -> lokasi_kejadian.id NULL`), `aspirasi.lokasi_lainnya` (`VARCHAR(200) NULL`) |
 | `tanggal_kejadian` | **Opsional diisi mahasiswa** | `DECIDED` | `date` (`YYYY-MM-DD`, tidak boleh tanggal masa depan `<= UTC/WIB hari ini`); bila kosong, sistem mengacu tanggal masuk aduan (`created_at`) | Target Tahap 3: `aspirasi.tanggal_kejadian` (`DATE NULL`) |
 | `is_anonymous` / `mode_identitas` | **Wajib ditentukan mahasiswa** (default `false` / non-anonim) | `DECIDED` | Boolean / enum (`anonim` vs `teridentifikasi`) | `aspirasi.mode_identitas` `[Implemented — ORM]` |
-| `nama_pelapor`, `nim_pelapor`, `email_pelapor`, `whatsapp_pelapor` | **Wajib kondisional / Auto-fill login / Opsional (anonim)** | `DECIDED` | Mengikuti tabel §3.2 | `aspirasi.{nama,nim,email,whatsapp}_pelapor` `[Implemented — ORM]` |
+| `nama_pelapor`, `nim_pelapor`, `email_pelapor`, `whatsapp_pelapor` | **Opsional (Model 1 & 2) / Auto-fill login (Model 3)** | `DECIDED` | Mengikuti tabel §3.2 | `aspirasi.{nama,nim,email,whatsapp}_pelapor` `[Implemented — ORM]` |
 | `fakultas_id`, `program_studi_id` | **Opsional diisi mahasiswa / Auto-fill login** | `DECIDED` (opsional & master) · `PROPOSED` (FK) | FK ke master aktif `fakultas` & `program_studi`; konsisten bila keduanya diisi | Target Tahap 3: FK nullable pada `aspirasi` (dan profil mahasiswa) |
 | `lampiran` (file bukti) | **Opsional diunggah mahasiswa** | `DECIDED` | Maks. `5 MB`, ekstensi whitelist (`jpg`, `jpeg`, `png`, `webp`, `pdf`), verifikasi **magic bytes** header biner, nama file acak UUID di luar webroot (`url_file = NULL`) | `lampiran` `[Implemented — ORM]` |
 | `captcha_token` | **Wajib diisi klien publik** (tidak disimpan di DB) | `DECIDED` | Token Cloudflare Turnstile diverifikasi *server-side* sebelum penyimpanan | Tidak disimpan di DB (ephemeral verification) |
@@ -124,7 +124,7 @@ Sistem mendukung tepat **3 model pengiriman** dengan perilaku identitas dan pela
 1. **`is_publik` — Pengendali Utama Publikasi (`DECIDED`):**
    - **Default: `is_publik = false`** (*privacy by default*). Aspirasi yang baru masuk **tidak otomatis muncul** di halaman publik (`/aspirasi/progres`).
    - Hanya aspirasi yang secara eksplisit disetujui untuk publikasi oleh Ketua Komisi I (`is_publik = true`) yang boleh muncul pada daftar publik.
-   - **Konten Publikasi Aduan (*Workflow Tracking*):** Halaman publik hanya menampilkan ringkasan non-sensitif dan **rangkaian tindakan yang telah dilakukan Komisi I** (`riwayat_status` dengan `tampil_publik = true`), **tanpa** identitas pelapor, email, WhatsApp, kode akses rahasia, maupun informasi rahasia.
+   - **Konten Publikasi Aduan (*Workflow Tracking*):** Halaman publik hanya menampilkan ringkasan non-sensitif dan **rangkaian tindakan yang telah dilakukan Komisi I** (`riwayat_status` dengan `tampil_publik = true`), **tanpa** identitas pelapor, email, WhatsApp, kode akses rahasia, **Unit Tujuan internal**, maupun informasi rahasia. Pelacakan publik 2 faktor juga mengecualikan field `unit_tujuan` dari respons.
    - Jika aspirasi ditutup/dibatasi dari publikasi karena alasan keamanan atau kerahasiaan (`is_publik = false`), pengurus dapat mencatat alasannya secara opsional pada `alasan_pembatasan_publik` (`PROPOSED`).
 2. **Evaluasi `is_rahasia` (`PROPOSED` — Bukan `DECIDED`):**
    - Hasil audit Tahap 1 mencatat bahwa kolom `aspirasi.is_rahasia` (`BOOLEAN DEFAULT 0`) **sudah ada** pada migrasi awal `25c9063f2f1b` dan model [aspirations/models.py](../app/modules/aspirations/models.py#L153-L158).
