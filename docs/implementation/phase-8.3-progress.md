@@ -86,3 +86,46 @@ Dokumen ini mencatat progres aktual per subfase (8.3.1–8.3.5), hasil verifikas
 - [x] Parameter filter aman (`search`, `status`, `category_id`, `year`, `page`, `limit`) aktif di `GET /api/v1/public/aspirations` tanpa kebocoran PII/data privat.
 - [x] Config endpoint & service layer `src/features/aspirations/` (`publicAspirationService.ts`, `myAspirationService.ts`, `types.ts`) siap digunakan untuk UI Subfase 8.3.2–8.3.4 dan teruji penuh.
 - [x] Regression test backend (`145 passed`), frontend (`33 passed`), `tsc`, dan ESLint lulus; commit & push frontend selesai.
+
+---
+
+## Subfase 8.3.2 — Integrasi Formulir Pengajuan Aspirasi Publik (`/aspirasi/kirim`)
+
+**Tanggal Selesai:** 2026-12-12  
+**Status:** **Selesai & Terverifikasi** (Berhenti pada Stop Gate Subfase 8.3.2 sebelum Subfase 8.3.3)
+
+### 1. Fitur yang Selesai
+- **Metadata Publik Dinamis:** `src/app/aspirasi/kirim/page.tsx` memuat 4 domain metadata publik via `fetchPublicMetadataBundle()` (Fakultas, Program Studi *cascading* via `fetchPublicStudyPrograms(fakultasId)`, Lokasi Terdaftar, Kategori Aspirasi) dengan state loading, error (`EmptyErrorState` + retry), dan empty state jujur; **tidak** mengambil maupun menampilkan Unit Tujuan.
+- **Tanpa Pemilihan Kategori Manual:** Sesuai `PublicAspirationCreateRequest` (`extra="forbid"`), form tidak merender input `kategori_id` dan menampilkan banner informasi bahwa kategori & Unit Tujuan internal diproses otomatis oleh sistem klasifikasi + validasi Koordinator Komisi I.
+- **Tiga Opsi Lokasi Kejadian & Tanggal Opsional:** Radio opsi lokasi saling eksklusif (`none` | `registered` -> `lokasi_id` | `other` -> `lokasi_lainnya` `3–200` char) + input opsional `tanggal_kejadian` (`<= today WIB`).
+- **Tiga Mode Identitas:** Pilihan mode eksplisit (Non-Anonim vs Anonim) mendukung Model 1 (Anonim; Email/WA opsional), Model 2 (Non-Anonim Tanpa Login; seluruh field opsional, validasi format & `EMAIL_NIM_MISMATCH` jika diisi), dan Model 3 (Login via `useAuth().user` auto-fill read-only Nama/NIM/Email + opsional Fakultas/Prodi/WA).
+- **Cloudflare Turnstile & Upload Biner:** Widget `TurnstileCaptchaField` berbasis `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (*fail-closed* tanpa site key/secret palsu + reset token otomatis tiap gagal/kedaluwarsa) dan upload lampiran biner `FormData` (`requestMultipart()`, ≤ 5 MB, whitelist ekstensi/MIME + validasi *magic bytes*).
+- **Konfirmasi One-Time Access Code:** `SubmissionConfirmationCard` menampilkan `kode_pelacakan` + `kode_akses` satu kali **hanya** jika backend mengembalikannya (non-login), tanpa meletakkan `kode_akses` di URL, `localStorage`, `sessionStorage`, atau `console.log`.
+
+### 2. File yang Berubah
+- **Backend:** **Tidak ada perubahan kode aplikasi maupun skema DB** (hanya pembaruan `docs/implementation/phase-8.3-progress.md`).
+- **Frontend:**
+  - `src/app/aspirasi/kirim/page.tsx`
+  - `src/config/env.ts`, `.env.example`
+  - `src/features/aspirations/components/TurnstileCaptchaField.tsx` *(baru)*
+  - `src/features/aspirations/components/SubmissionConfirmationCard.tsx` *(baru)*
+  - `src/features/aspirations/utils/submissionValidation.ts` *(baru)*
+  - `src/features/aspirations/index.ts`
+  - `src/locales/id/pages.json`, `src/locales/en/pages.json`
+  - `test/public-aspirations-integration.test.mjs`
+
+### 3. Endpoint Backend & Environment Variable yang Dibutuhkan
+- **Endpoint:** `GET /api/v1/meta/{faculties,study-programs,locations,categories}`, `POST /api/v1/public/aspirations` (melalui catch-all BFF `/api/v1/*`), dan `GET /api/v1/auth/me` (via `useAuth()`).
+- **Environment Variable Frontend:** `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (wajib diisi site key publik Cloudflare yang valid di `.env.local` untuk verifikasi browser nyata; jangan isi secret key).
+
+### 4. Hasil Pengujian
+- **Frontend:**
+  - `npx.cmd next typegen`: exit `0` (`Types generated successfully`)
+  - `.\node_modules\.bin\tsc.cmd --noEmit --incremental false`: exit `0` (`0` errors)
+  - `npm.cmd run lint`: exit `0` (`0` errors, `0` warnings)
+  - `node --test test/auth-integration.test.mjs test/master-users-integration.test.mjs test/public-aspirations-integration.test.mjs`: **37 passed, 0 failed, 0 skipped** across **12 suites** (`1819.52ms`).
+- **Backend:** Tidak ada perubahan kode backend; tidak diperlukan migrasi database.
+
+### 5. Referensi Commit Git & Status Push
+- **Backend (`main`, lokal):** Tanpa perubahan kode backend; dokumen progres diperbarui pada commit lokal setelah `3c3e2b8` (Status Push: **`BLOCKED — NO REMOTE CONFIGURED`**).
+- **Frontend (`main` → `origin/main`):** **`ade4cdf`** (`ade4cdf165f5cf9f8889d29c82f488289f8d040d`) — **Berhasil Push** (`f305a7b..ade4cdf main -> main`, `HEAD` sinkron dengan `origin/main`).
