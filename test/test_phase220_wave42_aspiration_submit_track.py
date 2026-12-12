@@ -257,18 +257,20 @@ def test_wave42_submit_model1b_anonymous_with_login(
             assert body["kode_akses"] is None
             assert body["kode_akses_notice"] is None
 
-            # Permanent account history shows the user's own anonymous submission
+            # Permanent account history shows the user's own anonymous submission (zero unit_tujuan leakage)
             my_list = client.get("/api/v1/my/aspirations")
             assert my_list.status_code == 200
             items = my_list.json()["data"]
             assert len(items) == 1
             assert items[0]["kode_pelacakan"] == body["kode_pelacakan"]
             assert items[0]["is_anonymous"] is True
+            assert "unit_tujuan" not in items[0]
 
             my_detail = client.get(f"/api/v1/my/aspirations/{body['id']}")
             assert my_detail.status_code == 200
             detail_json = my_detail.json()
             assert detail_json["kode_pelacakan"] == body["kode_pelacakan"]
+            assert "unit_tujuan" not in detail_json
             assert "kode_akses" not in detail_json
             assert "kode_akses_hash" not in detail_json
 
@@ -465,10 +467,27 @@ def test_wave42_submit_model3_non_anonymous_with_login_autofill_and_ownership(
             assert body["is_anonymous"] is False
             assert body["kode_akses"] is None
 
-            # Verify detail accessible by owner
+            # Even when internal workflow sets unit_tujuan on DB row, /my/aspirations* must NEVER expose it
+            async def _set_internal_unit(session: AsyncSession) -> None:
+                async with session.begin():
+                    row = (
+                        await session.execute(select(Aspirasi).where(Aspirasi.id == body["id"]))
+                    ).scalar_one()
+                    row.unit_tujuan = "Direktorat Keuangan"
+
+            isolated_test_db.run_sync(_set_internal_unit)
+
+            # Verify detail & list accessible by owner without exposing unit_tujuan
+            own_list = client.get("/api/v1/my/aspirations")
+            assert own_list.status_code == 200
+            assert "unit_tujuan" not in own_list.json()["data"][0]
+            assert "Direktorat Keuangan" not in own_list.text
+
             own_detail = client.get(f"/api/v1/my/aspirations/{body['id']}")
             assert own_detail.status_code == 200
             assert own_detail.json()["kode_pelacakan"] == body["kode_pelacakan"]
+            assert "unit_tujuan" not in own_detail.json()
+            assert "Direktorat Keuangan" not in own_detail.text
 
             # Another authenticated user (anggota) must NOT see student's aspiration via /my/aspirations/{id}
             client.cookies.clear()

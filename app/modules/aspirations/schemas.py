@@ -243,13 +243,12 @@ class PublicFeedListResponse(BaseModel):
 
 
 class MyAspirationSummaryResponse(BaseModel):
-    """Permanent account history item owned by the authenticated reporter."""
+    """Permanent account history item owned by the authenticated reporter (zero internal unit_tujuan)."""
 
     id: int
     kode_pelacakan: str
     judul: str
     kategori: Optional[str] = None
-    unit_tujuan: Optional[str] = None
     status: str
     status_verifikasi: str
     status_publik: str
@@ -270,14 +269,13 @@ class MyAspirationListResponse(BaseModel):
 
 
 class MyAspirationDetailResponse(BaseModel):
-    """Detailed view of a logged-in reporter's own aspiration (including own anonymous submission)."""
+    """Detailed view of a logged-in reporter's own aspiration (zero internal unit_tujuan)."""
 
     id: int
     kode_pelacakan: str
     judul: str
     isi: str
     kategori: Optional[str] = None
-    unit_tujuan: Optional[str] = None
     lokasi_id: Optional[int] = None
     lokasi_label: Optional[str] = None
     lokasi_lainnya: Optional[str] = None

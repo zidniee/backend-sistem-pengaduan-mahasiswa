@@ -211,3 +211,59 @@ Dokumen ini mencatat progres aktual per subfase (8.3.1–8.3.5), hasil verifikas
 ### 5. Referensi Commit Git & Status Push
 - **Backend (`main`, lokal):** Dokumen progres diperbarui setelah `73fdff5` (Status Push: **`BLOCKED — NO REMOTE CONFIGURED`**).
 - **Frontend (`main` → `origin/main`):** **`5252ec5`** (`5252ec5eca3f761e3d935c4a28fddc07abdf113f`) — **Berhasil Push** (`e6069e2..5252ec5 main -> main`, `HEAD` sinkron dengan `origin/main`).
+
+---
+
+## Subfase 8.3.5 — Final Public API Migration, Account History (`/aspirasi/riwayat`) & Legacy Retirement
+
+**Tanggal Selesai:** 2026-12-12
+**Status:** **Selesai & Terverifikasi** (Stop Gate Phase 8.3.5 tercapai)
+
+### 1. Hasil Audit Route, Mock & Dependensi
+- **Dipensiunkan & Dihapus (0 pemanggil tersisa):**
+  - `src/app/api/public/aspirations/route.ts` & `src/app/api/public/aspirations/[ticket]/route.ts` (`/api/public/*` digantikan penuh oleh `/api/v1/public/aspirations*`).
+  - `API_ENDPOINTS.public` pada `src/config/env.ts`.
+  - `src/features/landing/data/aspirations.data.ts`, `src/features/landing/types/aspiration.types.ts`, getter aspirasi dummy pada `src/features/landing/data/index.ts`, `getLocalizedAspirationData()` pada `src/i18n/localizedData.ts`, dan `ASPIRATION_STATUS_CONFIG` pada `src/features/landing/utils/statusConfig.ts` (tetap mempertahankan `LAW_STATUS_CONFIG`).
+  - Indexing tiket fiktif dari `Navbar.tsx`.
+- **Sengaja Dipertahankan (di luar cakupan Phase 8.3.5):**
+  - Route internal `/api/dashboard/*` (11 route) & `src/features/dashboard/server/repository.ts` masih dipakai modul dashboard operasional (target fase 8.4/8.5).
+  - Route retired `/api/auth/{login,logout,me}` (`503 AUTH_PROVIDER_UNCONFIGURED`) dipertahankan sesuai kontrak retirement Phase 8.1.
+
+### 2. Fitur & Perbaikan yang Selesai
+- **Backend — Penghapusan `unit_tujuan` pada `/api/v1/my/aspirations*` (Opsi B):**
+  - Menghapus `unit_tujuan` dari `MyAspirationSummaryResponse` dan `MyAspirationDetailResponse` (`app/modules/aspirations/schemas.py`) serta dari proyeksi `AspirationService.list_my_aspirations()` & `get_my_aspiration_detail()` (`service.py`), sementara kolom/relasi DB serta workflow internal tetap utuh. Kontrak pada `docs/api-contract.md` dan regression test (`test_phase220_wave42_aspiration_submit_track.py`) diperbarui.
+- **Frontend — Halaman Riwayat Aspirasi Mahasiswa (`/aspirasi/riwayat`):**
+  - Halaman baru `src/app/aspirasi/riwayat/page.tsx` berbasis `useAuth()`, `fetchMyAspirations()`, dan `fetchMyAspirationDetail()` dengan pagination server-side (`DataPagination`), penanganan sesi kedaluwarsa (`mapMyAspirationApiError`), tampilan rincian & `PublicTimelineList`, serta penggunaan ulang `SatisfactionSurveyCard` (`isAuthenticated={true}`) tanpa `unit_tujuan`.
+  - Penambahan tautan navigasi dari dropdown Aspirasi (`nav.data.ts`), hub `/aspirasi`, dan `SubmissionConfirmationCard` khusus pengiriman saat login (`!hasAccessCode`).
+- **Frontend — Migrasi Sisa Mock Publik (`/aspirasi`, Beranda `/`, `Navbar`):**
+  - `src/app/aspirasi/page.tsx` dan `AspirationMonitoringSection.tsx` (beserta `AspirationCategoryBreakdown.tsx` & `AspirationLedgerTable.tsx` di Beranda `/`) dimigrasikan ke `fetchPublicAspirationStatistics("all")` + `fetchPublicAspirationsFeed()` + `getPublicStatusMeta()`, bebas `unit_tujuan`, `targetUnit`, `faculty`, dan angka dummy.
+
+### 3. File yang Dibuat, Diubah, dan Dihapus
+- **Backend (`D:/Skripsi/website/backend-sistem-pengaduan-aspirasi-mahasiswa`):**
+  - `app/modules/aspirations/schemas.py`
+  - `app/modules/aspirations/service.py`
+  - `docs/api-contract.md`
+  - `docs/implementation/phase-8.3-progress.md`
+  - `test/test_phase220_wave42_aspiration_submit_track.py`
+- **Frontend (`D:/Skripsi/website/sistem-pengaduan-aspirasi-mahasiswa`):**
+  - **Dibuat:** `src/app/aspirasi/riwayat/page.tsx`
+  - **Dihapus:** `src/app/api/public/aspirations/route.ts`, `src/app/api/public/aspirations/[ticket]/route.ts`, `src/features/landing/data/aspirations.data.ts`, `src/features/landing/types/aspiration.types.ts`
+  - **Diubah:** `src/app/page.tsx`, `src/app/aspirasi/page.tsx`, `src/config/env.ts`, `src/features/aspirations/{index.ts,types.ts,components/SubmissionConfirmationCard.tsx,utils/publicPortalUtils.ts}`, `src/features/dashboard/utils/workflow.ts`, `src/features/landing/components/aspiration/{AspirationMonitoringSection,AspirationCategoryBreakdown,AspirationLedgerTable}.tsx`, `src/features/landing/components/navbar/{Navbar,nav.data}.tsx|.ts`, `src/features/landing/{data/index.ts,types/index.ts,utils/statusConfig.ts}`, `src/i18n/localizedData.ts`, `src/locales/{id,en}/{common,home,pages}.json`, `test/{master-users-integration,public-aspirations-integration}.test.mjs`
+
+### 4. Hasil Pengujian
+- **Frontend:**
+  - `npx.cmd next typegen`: exit `0` (`Types generated successfully`)
+  - `npx.cmd tsc --noEmit --incremental false`: exit `0` (`0` errors)
+  - `npm.cmd run lint`: exit `0` (`0` errors, `0` warnings)
+  - `node --test test\*.test.mjs`: **52 passed, 0 failed, 0 skipped** across **15 suites** (`2350.3847ms`).
+- **Backend (`pytest` pada DB uji terisolasi):**
+  - `.\.venv\Scripts\pytest.exe -q`: **145 passed, 0 failed, 0 skipped** (`1 warning` bawaan Starlette/httpx, `250.19s`).
+  - `.\.venv\Scripts\alembic.exe check`: exit `0` (`No new upgrade operations detected.`), `LEFTOVER_PYTEST_DBS: []`.
+
+### 5. Referensi Commit Git & Status Push
+- **Frontend (`main` → `origin/main`):** **`27eb4f5`** (`27eb4f5307c2d5d9462951d7b6c618c877f94047`) — **Berhasil Push** (`5252ec5..27eb4f5 main -> main`, `HEAD` sinkron dengan `origin/main`).
+- **Backend (`main`, lokal saja):** Commit lokal setelah `7519979` (Status Push: **`BLOCKED — NO REMOTE CONFIGURED`**).
+
+### 6. Catatan Gap & Risiko Terbuka
+- Repository backend belum memiliki remote GitHub sehingga perubahan backend (`Opsi B` + dokumentasi) hanya di-commit secara lokal pada branch `main`.
+- Route prototype internal `/api/dashboard/*` (11 route) dan `repository.ts` masih aktif untuk halaman dashboard operasional yang dijadwalkan untuk fase integrasi dashboard berikutnya.
