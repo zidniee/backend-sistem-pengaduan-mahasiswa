@@ -167,3 +167,47 @@ Dokumen ini mencatat progres aktual per subfase (8.3.1–8.3.5), hasil verifikas
 ### 4. Referensi Commit Git & Status Push
 - **Backend (`main`, lokal):** Dokumen progres diperbarui setelah `4fbc817` (Status Push: **`BLOCKED — NO REMOTE CONFIGURED`**).
 - **Frontend (`main` → `origin/main`):** **`e6069e2`** (`e6069e286723d83822f9b71cd698a270891f8f9c`) — **Berhasil Push** (`ade4cdf..e6069e2 main -> main`, `HEAD` sinkron dengan `origin/main`).
+
+---
+
+## Subfase 8.3.4 — Integrasi Tabel Progres Publik & Statistik Publik (`/aspirasi/progres` & `/aspirasi/statistik`)
+
+**Tanggal Selesai:** 2026-12-12
+**Status:** **Selesai & Terverifikasi** (Berhenti pada Stop Gate Subfase 8.3.4 sebelum Subfase 8.3.5)
+
+### 1. Hasil Audit Endpoint & Kesesuaian Kontrak
+- **Tabel Progres Publik (`GET /api/v1/public/aspirations` + `GET /api/v1/meta/categories`):**
+  - Menerima `page` (`>=1`), `limit` (`1..50`), `search` (ketat hanya `kode_pelacakan` & `judul`), `status` (tepat 6 nilai `status_publik`: `Menunggu Verifikasi`, `Diverifikasi`, `Dalam Penanganan`, `Menunggu Tindak Lanjut`, `Selesai`, `Ditolak`), `category_id`, dan `year` (UTC `2000..2100`), dengan response `{ data, meta }` (`total_pages = 0` saat kosong) bebas `unit_tujuan`, fakultas, dan PII.
+  - Parameter client-side lama (`sort`, kolom `Unit Sasaran`, dan `Fakultas`) dipensiunkan karena tidak tersedia pada kontrak publik backend.
+- **Statistik Publik (`GET /api/v1/public/aspirations/statistics`):**
+  - Menerima parameter `period` UTC ketat (`"all"`, `"YYYY"`, atau `"YYYY-MM"`; selain itu mengembalikan `400 INVALID_PERIOD`).
+  - Mengembalikan `period`, `summary` (`total_aspirasi`, `menunggu_verifikasi`, `sedang_diproses`, `selesai`, `ditolak`, `tingkat_penyelesaian_persen`, nullable `rata_rata_penyelesaian_hari`, `survei_total_responden`, nullable `survei_rata_rata_bintang`, `survei_status`), `by_category`, `by_status`, `by_location`, serta `monthly_trends`.
+
+### 2. Fitur yang Selesai
+- **Utilitas & Visualisasi Bersama (`publicPortalUtils.ts`, `PublicMonthlyTrendsSection.tsx`):** Menyediakan validator pembuat `period` UTC (`buildStatisticsPeriodParam`), 6 opsi status kanonis dari `publicStatusConfig.ts`, formatter lokal null-safe (`formatNullableDays`, `formatNullableStarRating`, `formatPublicNumber`, `formatPublicPercent`) tanpa menghitung ulang formula server, pemetaan error `400`/`422`/`429`/`503`, serta komponen tren bulanan responsif berbasis data server (tanpa dummy chart).
+- **Halaman `/aspirasi/progres`:** Mengganti seluruh `getLocalizedAspirationData` & pagination client-side dengan `fetchPublicAspirationsFeed()` + `fetchPublicCategories()`, debounce pencarian `350ms`, `AbortController` + guard anti-race-condition, `DataPagination` server-side, expand linimasa publik (`PublicTimelineList`), state loading/empty/error + tombol coba lagi, serta link `?category_id=` & `/aspirasi/lacak?ticket=`.
+- **Halaman `/aspirasi/statistik`:** Mengganti dataset statis `"2026/2027"`, SLA fiktif, dan Kampus 1–4 fiktif dengan `fetchPublicAspirationStatistics(period)` + filter Tahun & Bulan UTC, KPI lengkap termasuk rata-rata lama penyelesaian & skor survei nullable, distribusi status publik (`by_status`), kategori (`by_category`), lokasi terdaftar (`by_location`), tren bulanan UTC (`PublicMonthlyTrendsSection`), serta state loading/empty/error + retry.
+- **Kamus i18n ID & EN (`pages.json`):** Diperbarui simetris untuk `aspirasiProgres` dan `aspirasiStatistik`.
+
+### 3. File yang Berubah
+- **Backend:** **Tidak ada perubahan kode aplikasi, schema, maupun migrasi DB** (hanya pembaruan `docs/implementation/phase-8.3-progress.md`).
+- **Frontend:**
+  - `src/app/aspirasi/progres/page.tsx`
+  - `src/app/aspirasi/statistik/page.tsx`
+  - `src/features/aspirations/components/PublicMonthlyTrendsSection.tsx` *(baru)*
+  - `src/features/aspirations/utils/publicPortalUtils.ts` *(baru)*
+  - `src/features/aspirations/index.ts`
+  - `src/locales/id/pages.json`, `src/locales/en/pages.json`
+  - `test/public-aspirations-integration.test.mjs`
+
+### 4. Hasil Pengujian
+- **Frontend:**
+  - `npx.cmd next typegen`: exit `0` (`Types generated successfully`)
+  - `npx.cmd tsc --noEmit --incremental false`: exit `0` (`0` errors)
+  - `npm.cmd run lint`: exit `0` (`0` errors, `0` warnings)
+  - `node --test test\*.test.mjs`: **48 passed, 0 failed, 0 skipped** across **14 suites** (`8190.7011ms`).
+- **Backend:** Tidak ada perubahan kode backend maupun migrasi database.
+
+### 5. Referensi Commit Git & Status Push
+- **Backend (`main`, lokal):** Dokumen progres diperbarui setelah `73fdff5` (Status Push: **`BLOCKED — NO REMOTE CONFIGURED`**).
+- **Frontend (`main` → `origin/main`):** **`5252ec5`** (`5252ec5eca3f761e3d935c4a28fddc07abdf113f`) — **Berhasil Push** (`e6069e2..5252ec5 main -> main`, `HEAD` sinkron dengan `origin/main`).
