@@ -27,3 +27,44 @@ Direktori `docs/` ini menghimpun seluruh catatan implementasi teknis, laporan pe
 | **`AUTH-01` – `AUTH-04`** | Login Cookie `HttpOnly`, Sesi Stateful DB `sesi_pengguna`, RBAC berbasis DB (`roles`, `permissions`, `role_permissions`), dan User Management `/api/v1/users*` | Selesai (`development-walkthrough.md` Bagian 5–8) |
 | **`AUTH-05` & `AUTH-06`** | Integrasi Frontend Next.js (Direct + BFF proxy + `authGuard` permission-based) dan validasi keamanan komprehensif | **PASS WITH FINDINGS** ([auth06-integration-security-report.md](./reports/auth06-integration-security-report.md)) |
 | **`AUTH-07` (`AUTH07-01` – `AUTH07-05`)** | Rotasi Refresh Token, *Silent Refresh* Single-Flight, Rate Limiting 3 Dimensi + Redis *Fail-Closed* `503`, CSRF `/api/dashboard/*`, Pensiun `/api/auth/me`, Validasi Konfigurasi Produksi | **PASS / VERIFIED** — **56/56** backend pytest + live Redis, `alembic check` bersih, **17/17** frontend tests, `next build`, Live Edge E2E lulus |
+
+---
+
+## Arsip Dokumen Teknis Lanjutan (Phase 0 – Stage 7.5 & Phase 2.2.0)
+
+### 1. Audit (`docs/audit/`)
+- [phase-0-repository-audit.md](./audit/phase-0-repository-audit.md) — Audit awal repository fondasi backend & rencana dokumentasi
+- [final-audit-phase-1-1.md](./audit/final-audit-phase-1-1.md) — Audit final review dokumentasi Phase 1.1
+- [phase-2-2-0-stage1-audit-report.md](./audit/phase-2-2-0-stage1-audit-report.md) — Audit implementasi aktual Tahap 1 Phase 2.2.0
+- [stage7-backend-integration-audit-report.md](./audit/stage7-backend-integration-audit-report.md) — Audit pra-integrasi frontend Tahap 7
+- [phase-8.2-final-integration-audit.md](./audit/phase-8.2-final-integration-audit.md) — Audit final integrasi Phase 8.2
+
+### 2. Laporan Progres & Validasi (`docs/reports/`)
+- [auth06-integration-security-report.md](./reports/auth06-integration-security-report.md)
+- [auth07-01-refresh-rotation-report.md](./reports/auth07-01-refresh-rotation-report.md)
+- [auth07-phase2-hardening-report.md](./reports/auth07-phase2-hardening-report.md)
+- [phase-2-0-baseline-report.md](./reports/phase-2-0-baseline-report.md)
+- [phase-2-0-1-stabilization-report.md](./reports/phase-2-0-1-stabilization-report.md)
+- [phase-2-1-categories-report.md](./reports/phase-2-1-categories-report.md)
+- [phase-2-2-0-stage2-docs-report.md](./reports/phase-2-2-0-stage2-docs-report.md)
+
+### 3. Implementasi & Kesiapan Integrasi (`docs/implementation/`)
+- [phase-8.2-audit.md](./implementation/phase-8.2-audit.md)
+- [phase-8.2-plan.md](./implementation/phase-8.2-plan.md)
+- [phase-8.3-readiness-audit.md](./implementation/phase-8.3-readiness-audit.md)
+- [phase-8.3-progress.md](./implementation/phase-8.3-progress.md)
+
+### 4. Rencana Implementasi (`docs/plans/`)
+- [auth07-phase2-implementation-plan.md](./plans/auth07-phase2-implementation-plan.md)
+- [phase-1-documentation-plan.md](./plans/phase-1-documentation-plan.md)
+- [phase-1-1-refinement-plan.md](./plans/phase-1-1-refinement-plan.md)
+- [phase-2-0-1-stabilization-plan.md](./plans/phase-2-0-1-stabilization-plan.md)
+- [phase-2-1-categories-plan.md](./plans/phase-2-1-categories-plan.md)
+- [phase-2-2-public-aspirations-plan.md](./plans/phase-2-2-public-aspirations-plan.md)
+- [phase-2-2-0-business-rules-plan.md](./plans/phase-2-2-0-business-rules-plan.md)
+- [phase-2-2-0-stage3-plan.md](./plans/phase-2-2-0-stage3-plan.md)
+- [advocacy-stage3-6-plan.md](./plans/advocacy-stage3-6-plan.md)
+- [stage7-backend-integration-audit-plan.md](./plans/stage7-backend-integration-audit-plan.md)
+- [stage7-remediation-plan.md](./plans/stage7-remediation-plan.md)
+- [learning_proposal.md](./plans/learning_proposal.md)
+- [learn-web-backend-rewrite-plan.md](./plans/learn-web-backend-rewrite-plan.md)
