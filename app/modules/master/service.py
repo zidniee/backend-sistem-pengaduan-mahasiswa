@@ -14,7 +14,7 @@ from app.core.exceptions import (
 from app.core.logging import get_logger
 from app.core.response import PaginationMeta, build_pagination_meta
 from app.modules.aspirations.models import Kategori
-from app.modules.master.models import Fakultas, LokasiKejadian, ProgramStudi
+from app.modules.master.models import Fakultas, LokasiKejadian, ProgramStudi, UnitTujuan
 from app.modules.master.repository import MasterDataRepository
 from app.modules.master.schemas import (
     AdminCategoryDetailResponse,
@@ -33,6 +33,10 @@ from app.modules.master.schemas import (
     AdminStudyProgramListResponse,
     AdminStudyProgramMutationResponse,
     AdminStudyProgramResponse,
+    AdminTargetUnitDetailResponse,
+    AdminTargetUnitListResponse,
+    AdminTargetUnitMutationResponse,
+    AdminTargetUnitResponse,
     CategoryCreateRequest,
     CategoryUpdateRequest,
     FacultyCreateRequest,
@@ -45,8 +49,12 @@ from app.modules.master.schemas import (
     PublicLocationResponse,
     PublicStudyProgramListResponse,
     PublicStudyProgramResponse,
+    InternalTargetUnitListResponse,
+    InternalTargetUnitResponse,
     StudyProgramCreateRequest,
     StudyProgramUpdateRequest,
+    TargetUnitCreateRequest,
+    TargetUnitUpdateRequest,
 )
 
 logger = get_logger(__name__)
@@ -138,6 +146,21 @@ class MasterDataService:
         return AdminCategoryResponse.model_validate(row)
 
     @staticmethod
+    def _serialize_target_unit(row: UnitTujuan) -> AdminTargetUnitResponse:
+        return AdminTargetUnitResponse(
+            id=row.id,
+            kode=row.kode,
+            nama=row.nama,
+            deskripsi=row.deskripsi,
+            ml_class_label=row.ml_class_label,
+            is_ml_canonical=row.ml_class_label is not None,
+            is_active=row.is_active,
+            created_at=row.created_at,
+            updated_at=row.updated_at,
+            deleted_at=row.deleted_at,
+        )
+
+    @staticmethod
     def _map_integrity_error(exc: IntegrityError) -> ConflictException:
         raw = str(getattr(exc, "orig", exc)).lower()
         if "uq_fakultas_nama" in raw:
@@ -169,6 +192,21 @@ class MasterDataService:
             return ConflictException(
                 message="Nama kategori aspirasi sudah terdaftar.",
                 code="CATEGORY_NAME_ALREADY_EXISTS",
+            )
+        if "uq_unit_tujuan_kode" in raw:
+            return ConflictException(
+                message="Kode unit tujuan sudah terdaftar dan tidak dapat digunakan ulang.",
+                code="TARGET_UNIT_CODE_ALREADY_EXISTS",
+            )
+        if "uq_unit_tujuan_nama" in raw:
+            return ConflictException(
+                message="Nama unit tujuan sudah terdaftar.",
+                code="TARGET_UNIT_NAME_ALREADY_EXISTS",
+            )
+        if "uq_unit_tujuan_ml_class" in raw:
+            return ConflictException(
+                message="Label kelas ML unit tujuan sudah terpetakan pada entitas lain.",
+                code="TARGET_UNIT_ML_CLASS_CONFLICT",
             )
         return ConflictException(
             message="Terjadi konflik keunikan atau relasi data master.",
@@ -223,6 +261,16 @@ class MasterDataService:
         rows = await MasterDataRepository.list_public_locations(session)
         return PublicLocationListResponse(
             locations=[PublicLocationResponse.model_validate(row) for row in rows]
+        )
+
+    @classmethod
+    async def list_internal_target_units(
+        cls,
+        session: AsyncSession,
+    ) -> InternalTargetUnitListResponse:
+        rows = await MasterDataRepository.list_active_target_units(session)
+        return InternalTargetUnitListResponse(
+            target_units=[InternalTargetUnitResponse.model_validate(row) for row in rows]
         )
 
     # -----------------------------------------------------------------------
@@ -1118,4 +1166,231 @@ class MasterDataService:
         return AdminCategoryMutationResponse(
             item=cls._serialize_category(row),
             message="Data master kategori aspirasi berhasil diarsipkan (soft delete).",
+        )
+
+    # -----------------------------------------------------------------------
+    # 6. Unit Tujuan CRUD (master.unit_tujuan.manage)
+    # -----------------------------------------------------------------------
+
+    @classmethod
+    async def list_target_units(
+        cls,
+        session: AsyncSession,
+        *,
+        page: int,
+        limit: int,
+        search: Optional[str],
+        status: Optional[str],
+        include_deleted: bool,
+        sort_by: Optional[str],
+        sort_order: Optional[str],
+    ) -> AdminTargetUnitListResponse:
+        parsed_status = cls._parse_status_filter(status)
+        resolved_sort_by, resolved_sort_order = cls._parse_sort_params(
+            sort_by=sort_by,
+            sort_order=sort_order,
+            allowed_fields=tuple(MasterDataRepository._TARGET_UNIT_SORT_MAP.keys()),
+        )
+        rows, total = await MasterDataRepository.list_target_units(
+            session,
+            page=page,
+            limit=limit,
+            search=search,
+            is_active=parsed_status,
+            include_deleted=include_deleted,
+            sort_by=resolved_sort_by,
+            sort_order=resolved_sort_order,
+        )
+        return AdminTargetUnitListResponse(
+            data=[cls._serialize_target_unit(row) for row in rows],
+            meta=cls._build_pagination_meta(page, limit, total),
+        )
+
+    @classmethod
+    async def get_target_unit_detail(
+        cls,
+        session: AsyncSession,
+        target_unit_id: int,
+        *,
+        include_deleted: bool = False,
+    ) -> AdminTargetUnitDetailResponse:
+        row = await MasterDataRepository.get_target_unit_by_id(
+            session,
+            target_unit_id,
+            include_deleted=include_deleted,
+        )
+        if row is None:
+            raise NotFoundException(
+                message="Data master unit tujuan tidak ditemukan.",
+                code="TARGET_UNIT_NOT_FOUND",
+            )
+        refs = await MasterDataRepository.count_target_unit_references(session, row)
+        return AdminTargetUnitDetailResponse(
+            item=cls._serialize_target_unit(row),
+            references=refs,
+            is_referenced=sum(refs.values()) > 0,
+        )
+
+    @classmethod
+    async def create_target_unit(
+        cls,
+        session: AsyncSession,
+        *,
+        actor_id: int,
+        payload: TargetUnitCreateRequest,
+    ) -> AdminTargetUnitMutationResponse:
+        if await MasterDataRepository.target_unit_exists_by_kode(session, payload.kode):
+            raise ConflictException(
+                message="Kode unit tujuan sudah terdaftar dan tidak dapat digunakan ulang.",
+                code="TARGET_UNIT_CODE_ALREADY_EXISTS",
+            )
+        if await MasterDataRepository.target_unit_exists_by_nama(session, payload.nama):
+            raise ConflictException(
+                message="Nama unit tujuan sudah terdaftar.",
+                code="TARGET_UNIT_NAME_ALREADY_EXISTS",
+            )
+
+        # Explicitly keep ml_class_label=None so admin additions never alter ML classes.
+        row = UnitTujuan(
+            kode=payload.kode,
+            nama=payload.nama,
+            deskripsi=payload.deskripsi,
+            ml_class_label=None,
+            is_active=payload.is_active,
+        )
+        session.add(row)
+        try:
+            await session.commit()
+            await session.refresh(row)
+        except IntegrityError as exc:
+            await session.rollback()
+            raise cls._map_integrity_error(exc) from exc
+
+        logger.info(
+            "Master unit_tujuan created (id=%s, kode=%s, actor_id=%s)",
+            row.id,
+            row.kode,
+            actor_id,
+        )
+        return AdminTargetUnitMutationResponse(
+            item=cls._serialize_target_unit(row),
+            message="Data master unit tujuan berhasil ditambahkan.",
+        )
+
+    @classmethod
+    async def update_target_unit(
+        cls,
+        session: AsyncSession,
+        *,
+        actor_id: int,
+        target_unit_id: int,
+        payload: TargetUnitUpdateRequest,
+    ) -> AdminTargetUnitMutationResponse:
+        row = await MasterDataRepository.get_target_unit_by_id(
+            session,
+            target_unit_id,
+            include_deleted=False,
+        )
+        if row is None:
+            raise NotFoundException(
+                message="Data master unit tujuan tidak ditemukan.",
+                code="TARGET_UNIT_NOT_FOUND",
+            )
+
+        fields = payload.model_fields_set
+        if "kode" in fields and payload.kode is not None and payload.kode != row.kode:
+            refs = await MasterDataRepository.count_target_unit_references(session, row)
+            if row.ml_class_label is not None or sum(refs.values()) > 0:
+                raise ConflictException(
+                    message=(
+                        "Kode identitas unit tujuan terkunci dan tidak dapat diubah karena terikat "
+                        "kelas model ML atau sudah direferensikan data operasional."
+                    ),
+                    code="TARGET_UNIT_CODE_LOCKED",
+                )
+            if await MasterDataRepository.target_unit_exists_by_kode(
+                session,
+                payload.kode,
+                exclude_id=row.id,
+            ):
+                raise ConflictException(
+                    message="Kode unit tujuan sudah terdaftar dan tidak dapat digunakan ulang.",
+                    code="TARGET_UNIT_CODE_ALREADY_EXISTS",
+                )
+            row.kode = payload.kode
+
+        if "nama" in fields and payload.nama is not None and payload.nama != row.nama:
+            if await MasterDataRepository.target_unit_exists_by_nama(
+                session,
+                payload.nama,
+                exclude_id=row.id,
+            ):
+                raise ConflictException(
+                    message="Nama unit tujuan sudah terdaftar.",
+                    code="TARGET_UNIT_NAME_ALREADY_EXISTS",
+                )
+            # Only updates master display name; ml_class_label and historical snapshots remain intact.
+            row.nama = payload.nama
+
+        if "deskripsi" in fields:
+            row.deskripsi = payload.deskripsi
+        if "is_active" in fields and payload.is_active is not None:
+            row.is_active = payload.is_active
+
+        try:
+            await session.commit()
+            await session.refresh(row)
+        except IntegrityError as exc:
+            await session.rollback()
+            raise cls._map_integrity_error(exc) from exc
+
+        logger.info(
+            "Master unit_tujuan updated (id=%s, kode=%s, is_active=%s, is_ml_canonical=%s, actor_id=%s)",
+            row.id,
+            row.kode,
+            row.is_active,
+            row.ml_class_label is not None,
+            actor_id,
+        )
+        return AdminTargetUnitMutationResponse(
+            item=cls._serialize_target_unit(row),
+            message="Data master unit tujuan berhasil diperbarui.",
+        )
+
+    @classmethod
+    async def delete_target_unit(
+        cls,
+        session: AsyncSession,
+        *,
+        actor_id: int,
+        target_unit_id: int,
+    ) -> AdminTargetUnitMutationResponse:
+        row = await MasterDataRepository.get_target_unit_by_id(
+            session,
+            target_unit_id,
+            include_deleted=False,
+        )
+        if row is None:
+            raise NotFoundException(
+                message="Data master unit tujuan tidak ditemukan.",
+                code="TARGET_UNIT_NOT_FOUND",
+            )
+
+        refs = await MasterDataRepository.count_target_unit_references(session, row)
+        cls._ensure_not_referenced(refs, entity_label="Data master unit tujuan")
+
+        row.is_active = False
+        row.deleted_at = datetime.now(timezone.utc)
+        await session.commit()
+        await session.refresh(row)
+
+        logger.info(
+            "Master unit_tujuan soft-deleted (id=%s, kode=%s, actor_id=%s)",
+            row.id,
+            row.kode,
+            actor_id,
+        )
+        return AdminTargetUnitMutationResponse(
+            item=cls._serialize_target_unit(row),
+            message="Data master unit tujuan berhasil diarsipkan (soft delete).",
         )

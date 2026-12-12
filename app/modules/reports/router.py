@@ -100,7 +100,8 @@ async def preview_report_legacy_alias(
     limit: int = Query(20, ge=1, le=100),
 ) -> ReportPreviewResponse:
     """Read-only compatibility preview endpoint delegating to unified AnalyticsCore."""
-    ctx = ReportsService.resolve_context(
+    ctx = await ReportsService.resolve_context_async(
+        db,
         report_type=report_type,
         privacy_mode=privacy_mode,
         preset_periode=preset_periode,
@@ -153,7 +154,8 @@ async def preview_report_analytics_and_data(
     limit: int = Query(20, ge=1, le=100),
 ) -> ReportPreviewResponse:
     """Return consistent KPI, chart series, comparison, and paginated rows for any report type."""
-    ctx = ReportsService.resolve_context(
+    ctx = await ReportsService.resolve_context_async(
+        db,
         report_type=report_type,
         privacy_mode=privacy_mode,
         preset_periode=preset_periode,

@@ -5,7 +5,7 @@ registration lives in `app.models.registry.register_all_models()`. Keeping
 top-level imports of `app.modules.*.models` out of this `__init__.py` prevents
 circular imports whenever any domain module imports `from app.models.base import Base`.
 Accessing `Base` or any domain model/enum export from `app.models` triggers
-`register_all_models()` first so `Base.metadata` always includes all 24 tables.
+`register_all_models()` first so `Base.metadata` always includes all 25 tables.
 """
 
 from importlib import import_module
@@ -56,7 +56,7 @@ if TYPE_CHECKING:
         StatusValidasiML,
         SumberModeML,
     )
-    from app.modules.master.models import Fakultas, LokasiKejadian, ProgramStudi
+    from app.modules.master.models import Fakultas, LokasiKejadian, ProgramStudi, UnitTujuan
     from app.modules.rbac.models import Permission, Role, RolePermission
     from app.modules.users.models import (
         KetersediaanPengurus,
@@ -85,6 +85,7 @@ _REGISTERED_MODEL_EXPORTS: dict[str, tuple[str, str]] = {
     "Fakultas": ("app.modules.master.models", "Fakultas"),
     "ProgramStudi": ("app.modules.master.models", "ProgramStudi"),
     "LokasiKejadian": ("app.modules.master.models", "LokasiKejadian"),
+    "UnitTujuan": ("app.modules.master.models", "UnitTujuan"),
     "PeranPengguna": ("app.modules.users.models", "PeranPengguna"),
     "KetersediaanPengurus": ("app.modules.users.models", "KetersediaanPengurus"),
     "Pengguna": ("app.modules.users.models", "Pengguna"),
@@ -143,6 +144,7 @@ __all__ = [
     "Fakultas",
     "ProgramStudi",
     "LokasiKejadian",
+    "UnitTujuan",
     "PeranPengguna",
     "KetersediaanPengurus",
     "Pengguna",

@@ -36,6 +36,7 @@ class MlPredictionItem(BaseModel):
     prediksi_kategori_id: Optional[int] = None
     prediksi_kategori_nama: Optional[str] = None
     prediksi_urgensi: Optional[str] = None
+    prediksi_unit_tujuan_id: Optional[int] = None
     prediksi_unit_tujuan: Optional[str] = None
     prob_kategori: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     prob_urgensi: Optional[float] = Field(default=None, ge=0.0, le=1.0)
@@ -58,10 +59,12 @@ class ClassificationValidationHistoryItem(BaseModel):
     awal_kategori_id: Optional[int] = None
     awal_kategori_nama: Optional[str] = None
     awal_urgensi: Optional[str] = None
+    awal_unit_tujuan_id: Optional[int] = None
     awal_unit_tujuan: Optional[str] = None
     final_kategori_id: int
     final_kategori_nama: Optional[str] = None
     final_urgensi: str
+    final_unit_tujuan_id: Optional[int] = None
     final_unit_tujuan: Optional[str] = None
     catatan: Optional[str] = None
     validator: Optional[ClassificationActorSummary] = None
@@ -74,6 +77,7 @@ class CurrentClassificationState(BaseModel):
     kategori_id: Optional[int] = None
     kategori_nama: Optional[str] = None
     urgensi: str
+    unit_tujuan_id: Optional[int] = None
     unit_tujuan: Optional[str] = None
     is_human_validated: bool
     last_validated_at: Optional[datetime] = None

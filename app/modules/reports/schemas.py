@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 import enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -81,6 +81,8 @@ class ResolvedReportContext:
     date_to: Optional[date]
     max_rows_tabular: int
     max_rows_pdf: int
+    unit_tujuan_id: Optional[int] = None
+    unit_tujuan_match_names: Tuple[str, ...] = ()
 
     def to_filter_summary_str(self) -> str:
         """Build a concise privacy-safe filter summary string for audit storage."""
@@ -207,6 +209,8 @@ class ReportCapabilitiesInfo(BaseModel):
 
     max_rows_tabular: int
     max_rows_pdf: int
+    unit_tujuan_id: Optional[int] = None
+    unit_tujuan_match_names: Tuple[str, ...] = ()
     export_ttl_hours: int
     consistency_note: str
 

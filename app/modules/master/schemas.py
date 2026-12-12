@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.core.response import PaginationMeta
 
 _CODE_PATTERN = re.compile(r"^[A-Za-z0-9._\-]{1,20}$")
+_TARGET_UNIT_CODE_PATTERN = re.compile(r"^[A-Za-z0-9._\-]{2,30}$")
 
 
 def _clean_required_text(value: str, field_label: str, *, min_len: int = 2) -> str:
@@ -27,6 +28,17 @@ def _clean_optional_code(value: Optional[str]) -> Optional[str]:
     if not _CODE_PATTERN.match(cleaned):
         raise ValueError(
             "Kode hanya boleh memuat 1-20 karakter huruf, angka, titik, garis bawah, atau tanda hubung."
+        )
+    return cleaned
+
+
+def _clean_required_unit_code(value: str) -> str:
+    cleaned = value.strip().upper()
+    if not cleaned:
+        raise ValueError("Kode unit tujuan tidak boleh kosong.")
+    if not _TARGET_UNIT_CODE_PATTERN.match(cleaned):
+        raise ValueError(
+            "Kode unit tujuan hanya boleh memuat 2-30 karakter huruf, angka, titik, garis bawah, atau tanda hubung."
         )
     return cleaned
 
@@ -101,6 +113,23 @@ class PublicLocationListResponse(BaseModel):
     """Direct domain payload for GET /api/v1/meta/locations."""
 
     locations: List[PublicLocationResponse] = Field(default_factory=list)
+
+
+class InternalTargetUnitResponse(BaseModel):
+    """Internal operational dropdown view of an active target unit from DB."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int = Field(..., ge=1)
+    kode: str
+    nama: str
+    deskripsi: Optional[str] = None
+
+
+class InternalTargetUnitListResponse(BaseModel):
+    """Direct domain payload for authenticated GET /api/v1/dashboard/meta/target-units."""
+
+    target_units: List[InternalTargetUnitResponse] = Field(default_factory=list)
 
 
 # ===========================================================================
@@ -520,4 +549,116 @@ class CategoryUpdateRequest(BaseModel):
             raise ValueError("target_sla_hari tidak boleh bernilai null.")
         if "is_active" in self.model_fields_set and self.is_active is None:
             raise ValueError("Status aktif kategori tidak boleh bernilai null.")
+        return self
+
+
+# ===========================================================================
+# 6. Admin Master Data — Unit Tujuan (/api/v1/admin/meta/target-units)
+# ===========================================================================
+
+
+class AdminTargetUnitResponse(BaseModel):
+    """Administrative representation of an operational target unit master record."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    kode: str
+    nama: str
+    deskripsi: Optional[str] = None
+    ml_class_label: Optional[str] = None
+    is_ml_canonical: bool
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+    deleted_at: Optional[datetime] = None
+
+
+class AdminTargetUnitListResponse(BaseModel):
+    """Paginated listing response for target units."""
+
+    data: List[AdminTargetUnitResponse]
+    meta: PaginationMeta
+
+
+class AdminTargetUnitDetailResponse(BaseModel):
+    """Single target unit detail response with relational usage summary."""
+
+    item: AdminTargetUnitResponse
+    references: Dict[str, int]
+    is_referenced: bool
+
+
+class AdminTargetUnitMutationResponse(BaseModel):
+    """Response payload for target unit create, update, and soft-delete operations."""
+
+    item: AdminTargetUnitResponse
+    message: str
+
+
+class TargetUnitCreateRequest(BaseModel):
+    """Strict creation payload for master target unit (`ml_class_label` stays NULL)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kode: str = Field(..., min_length=2, max_length=30)
+    nama: str = Field(..., min_length=2, max_length=150)
+    deskripsi: Optional[str] = Field(default=None, max_length=255)
+    is_active: bool = Field(default=True)
+
+    @field_validator("kode")
+    @classmethod
+    def validate_kode(cls, value: str) -> str:
+        return _clean_required_unit_code(value)
+
+    @field_validator("nama")
+    @classmethod
+    def validate_nama(cls, value: str) -> str:
+        return _clean_required_text(value, "Nama unit tujuan", min_len=2)
+
+    @field_validator("deskripsi")
+    @classmethod
+    def validate_deskripsi(cls, value: Optional[str]) -> Optional[str]:
+        return _clean_optional_text(value)
+
+
+class TargetUnitUpdateRequest(BaseModel):
+    """Strict partial update payload for master target unit."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kode: Optional[str] = Field(default=None, min_length=2, max_length=30)
+    nama: Optional[str] = Field(default=None, min_length=2, max_length=150)
+    deskripsi: Optional[str] = Field(default=None, max_length=255)
+    is_active: Optional[bool] = Field(default=None)
+
+    @field_validator("kode")
+    @classmethod
+    def validate_kode(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        return _clean_required_unit_code(value)
+
+    @field_validator("nama")
+    @classmethod
+    def validate_nama(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        return _clean_required_text(value, "Nama unit tujuan", min_len=2)
+
+    @field_validator("deskripsi")
+    @classmethod
+    def validate_deskripsi(cls, value: Optional[str]) -> Optional[str]:
+        return _clean_optional_text(value)
+
+    @model_validator(mode="after")
+    def validate_non_empty_and_non_null_required(self) -> "TargetUnitUpdateRequest":
+        if not self.model_fields_set:
+            raise ValueError("Minimal satu field harus dikirim untuk diperbarui.")
+        if "kode" in self.model_fields_set and self.kode is None:
+            raise ValueError("Kode unit tujuan tidak boleh bernilai null.")
+        if "nama" in self.model_fields_set and self.nama is None:
+            raise ValueError("Nama unit tujuan tidak boleh bernilai null.")
+        if "is_active" in self.model_fields_set and self.is_active is None:
+            raise ValueError("Status aktif unit tujuan tidak boleh bernilai null.")
         return self

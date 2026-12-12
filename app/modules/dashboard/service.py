@@ -139,7 +139,11 @@ class DashboardService:
             "INVALID_STATUS_FILTER",
             "status",
         )
-        parsed_unit = WorkflowService._parse_unit_filter(unit_tujuan)
+        parsed_unit_spec = await WorkflowService._resolve_unit_filter_async(
+            session,
+            unit_tujuan,
+        )
+        parsed_unit = parsed_unit_spec.label if parsed_unit_spec is not None else None
 
         core = await DashboardRepository.get_summary_core_aggregates(
             session,
@@ -148,7 +152,7 @@ class DashboardService:
             period_end=period_end,
             kategori_id=kategori_id,
             urgensi=parsed_urgensi,
-            unit_tujuan=parsed_unit,
+            unit_tujuan=parsed_unit_spec,
             status=parsed_status,
         )
         survey_count, survey_avg = await DashboardRepository.get_survey_aggregate(
@@ -157,7 +161,7 @@ class DashboardService:
             period_end=period_end,
             kategori_id=kategori_id,
             urgensi=parsed_urgensi,
-            unit_tujuan=parsed_unit,
+            unit_tujuan=parsed_unit_spec,
             status=parsed_status,
         )
         dists = await DashboardRepository.get_distributions(
@@ -166,7 +170,7 @@ class DashboardService:
             period_end=period_end,
             kategori_id=kategori_id,
             urgensi=parsed_urgensi,
-            unit_tujuan=parsed_unit,
+            unit_tujuan=parsed_unit_spec,
             status=parsed_status,
         )
 
@@ -179,7 +183,7 @@ class DashboardService:
             window_end_utc=now_utc,
             kategori_id=kategori_id,
             urgensi=parsed_urgensi,
-            unit_tujuan=parsed_unit,
+            unit_tujuan=parsed_unit_spec,
             status=parsed_status,
         )
         ml_counts = await DashboardRepository.get_ml_summary(
@@ -188,7 +192,7 @@ class DashboardService:
             period_end=period_end,
             kategori_id=kategori_id,
             urgensi=parsed_urgensi,
-            unit_tujuan=parsed_unit,
+            unit_tujuan=parsed_unit_spec,
             status=parsed_status,
         )
         attention_rows = await DashboardRepository.get_top_attention_cases(
@@ -198,7 +202,7 @@ class DashboardService:
             period_end=period_end,
             kategori_id=kategori_id,
             urgensi=parsed_urgensi,
-            unit_tujuan=parsed_unit,
+            unit_tujuan=parsed_unit_spec,
             status=parsed_status,
             limit=5,
         )
@@ -422,7 +426,11 @@ class DashboardService:
             "INVALID_URGENCY_FILTER",
             "urgensi",
         )
-        parsed_unit = WorkflowService._parse_unit_filter(unit_tujuan)
+        parsed_unit_spec = await WorkflowService._resolve_unit_filter_async(
+            session,
+            unit_tujuan,
+        )
+        parsed_unit = parsed_unit_spec.label if parsed_unit_spec is not None else None
 
         staff_users = await DashboardRepository.get_active_commission_staff(session)
         agg = await DashboardRepository.get_team_workload_aggregates(
@@ -432,7 +440,7 @@ class DashboardService:
             period_end=period_end,
             kategori_id=kategori_id,
             urgensi=parsed_urgensi,
-            unit_tujuan=parsed_unit,
+            unit_tujuan=parsed_unit_spec,
         )
         recent_case_activities = await DashboardRepository.get_recent_activities(
             session,

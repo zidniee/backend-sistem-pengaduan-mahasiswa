@@ -16,6 +16,7 @@ from app.modules.aspirations.models import UrgensiAspirasi
 
 if TYPE_CHECKING:
     from app.modules.aspirations.models import Aspirasi, Kategori
+    from app.modules.master.models import UnitTujuan
     from app.modules.users.models import Pengguna
 
 
@@ -56,6 +57,7 @@ class PrediksiML(Base, TimestampMixin, SoftDeleteMixin):
     __table_args__ = (
         Index("idx_prediksi_ml_aspirasi_created", "aspirasi_id", "created_at"),
         Index("idx_prediksi_ml_validasi", "status_validasi"),
+        Index("idx_prediksi_ml_unit_tujuan", "prediksi_unit_tujuan_id"),
         MYSQL_TABLE_OPTS,
     )
 
@@ -72,6 +74,11 @@ class PrediksiML(Base, TimestampMixin, SoftDeleteMixin):
     )
     prediksi_urgensi: Mapped[Optional[UrgensiAspirasi]] = mapped_column(
         mysql_enum(UrgensiAspirasi, name="prediksi_urgensi_enum"),
+        nullable=True,
+    )
+    prediksi_unit_tujuan_id: Mapped[Optional[int]] = mapped_column(
+        INTEGER(unsigned=True),
+        ForeignKey("unit_tujuan.id", name="fk_prediksi_ml_unit_tujuan", ondelete="RESTRICT", onupdate="CASCADE"),
         nullable=True,
     )
     prediksi_unit_tujuan: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
@@ -104,6 +111,7 @@ class PrediksiML(Base, TimestampMixin, SoftDeleteMixin):
 
     aspirasi: Mapped["Aspirasi"] = relationship("Aspirasi", back_populates="prediksi_ml_history")
     prediksi_kategori: Mapped[Optional["Kategori"]] = relationship("Kategori")
+    prediksi_unit_tujuan_ref: Mapped[Optional["UnitTujuan"]] = relationship("UnitTujuan")
 
 
 class RiwayatValidasiKlasifikasi(Base, TimestampMixin, SoftDeleteMixin):
@@ -113,6 +121,8 @@ class RiwayatValidasiKlasifikasi(Base, TimestampMixin, SoftDeleteMixin):
     __table_args__ = (
         Index("idx_validasi_ml_aspirasi", "aspirasi_id", "created_at"),
         Index("idx_validasi_ml_prediksi", "prediksi_ml_id"),
+        Index("idx_validasi_ml_awal_unit", "awal_unit_tujuan_id"),
+        Index("idx_validasi_ml_final_unit", "final_unit_tujuan_id"),
         MYSQL_TABLE_OPTS,
     )
 
@@ -151,6 +161,11 @@ class RiwayatValidasiKlasifikasi(Base, TimestampMixin, SoftDeleteMixin):
         mysql_enum(UrgensiAspirasi, name="awal_urgensi_ml_enum"),
         nullable=True,
     )
+    awal_unit_tujuan_id: Mapped[Optional[int]] = mapped_column(
+        INTEGER(unsigned=True),
+        ForeignKey("unit_tujuan.id", name="fk_validasi_ml_awal_unit", ondelete="RESTRICT", onupdate="CASCADE"),
+        nullable=True,
+    )
     awal_unit_tujuan: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
     final_kategori_id: Mapped[int] = mapped_column(
         INTEGER(unsigned=True),
@@ -160,6 +175,11 @@ class RiwayatValidasiKlasifikasi(Base, TimestampMixin, SoftDeleteMixin):
     final_urgensi: Mapped[UrgensiAspirasi] = mapped_column(
         mysql_enum(UrgensiAspirasi, name="final_urgensi_ml_enum"),
         nullable=False,
+    )
+    final_unit_tujuan_id: Mapped[Optional[int]] = mapped_column(
+        INTEGER(unsigned=True),
+        ForeignKey("unit_tujuan.id", name="fk_validasi_ml_final_unit", ondelete="RESTRICT", onupdate="CASCADE"),
+        nullable=True,
     )
     final_unit_tujuan: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
     catatan: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -180,4 +200,12 @@ class RiwayatValidasiKlasifikasi(Base, TimestampMixin, SoftDeleteMixin):
     final_kategori: Mapped["Kategori"] = relationship(
         "Kategori",
         foreign_keys=[final_kategori_id],
+    )
+    awal_unit_tujuan_ref: Mapped[Optional["UnitTujuan"]] = relationship(
+        "UnitTujuan",
+        foreign_keys=[awal_unit_tujuan_id],
+    )
+    final_unit_tujuan_ref: Mapped[Optional["UnitTujuan"]] = relationship(
+        "UnitTujuan",
+        foreign_keys=[final_unit_tujuan_id],
     )

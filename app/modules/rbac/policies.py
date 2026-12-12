@@ -33,7 +33,7 @@ ROLE_DEFINITIONS: Tuple[RoleDefinition, ...] = (
         deskripsi=(
             "Koordinator / Ketua Komisi I (Advokasi & Pengawasan) dengan kewenangan penuh "
             "dashboard, verifikasi intake, validasi ML, penugasan PIC, kasus, tim, audiensi, ekspor, "
-            "serta pengelolaan master data formulir aspirasi (fakultas, program studi, lokasi kejadian, kategori)."
+            "serta pengelolaan master data formulir aspirasi (fakultas, program studi, lokasi kejadian, kategori, unit tujuan)."
         ),
     ),
     RoleDefinition(
@@ -162,6 +162,12 @@ PERMISSION_DEFINITIONS: Tuple[PermissionDefinition, ...] = (
         modul="master",
         deskripsi="Menambah, memperbarui, dan menonaktifkan data master kategori aspirasi serta target SLA.",
     ),
+    PermissionDefinition(
+        kode=PermissionCode.MASTER_UNIT_TUJUAN_MANAGE.value,
+        nama="Kelola Master Unit Tujuan",
+        modul="master",
+        deskripsi="Menambah, memperbarui, dan menonaktifkan data master unit tujuan operasional tanpa mengubah kelas model ML.",
+    ),
 )
 
 DEFAULT_ROLE_PERMISSION_MATRIX: Dict[str, Tuple[PermissionCode, ...]] = {
@@ -184,6 +190,7 @@ DEFAULT_ROLE_PERMISSION_MATRIX: Dict[str, Tuple[PermissionCode, ...]] = {
         PermissionCode.MASTER_PRODI_MANAGE,
         PermissionCode.MASTER_LOKASI_MANAGE,
         PermissionCode.MASTER_KATEGORI_MANAGE,
+        PermissionCode.MASTER_UNIT_TUJUAN_MANAGE,
     ),
     PeranPengguna.ANGGOTA.value: (
         PermissionCode.ASPIRATION_CREATE,

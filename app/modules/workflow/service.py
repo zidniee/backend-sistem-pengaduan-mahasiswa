@@ -37,6 +37,7 @@ from app.modules.aspirations.service import (
     validate_whatsapp,
 )
 from app.modules.classification.services.classification_service import ClassificationService
+from app.modules.master.query_helpers import TargetUnitFilterSpec
 from app.modules.rbac.constants import PermissionCode
 from app.modules.rbac.service import AuthorizationContext, RbacService
 from app.modules.users.models import KetersediaanPengurus, Pengguna, PeranPengguna
@@ -164,6 +165,26 @@ class WorkflowService:
         if raw_unit is None or not raw_unit.strip() or raw_unit.strip().lower() == "all":
             return None
         return ClassificationService.validate_target_unit_value(raw_unit)
+
+    @staticmethod
+    async def _resolve_unit_filter_async(
+        session: AsyncSession,
+        raw_unit: Optional[str],
+    ) -> Optional[TargetUnitFilterSpec]:
+        return await ClassificationService.resolve_filter_target_unit_spec(
+            session,
+            raw_unit,
+        )
+
+    @staticmethod
+    async def _resolve_active_unit_for_write(
+        session: AsyncSession,
+        raw_unit: Optional[str],
+    ) -> tuple[Optional[int], Optional[str]]:
+        unit = await ClassificationService.resolve_active_target_unit(session, raw_unit)
+        if unit is None:
+            return None, None
+        return int(unit.id), unit.nama
 
     @staticmethod
     def _serialize_staff(user: Optional[Pengguna]) -> Optional[StaffActorSummary]:
@@ -545,7 +566,7 @@ class WorkflowService:
             "INVALID_URGENCY_FILTER",
             "urgensi",
         )
-        parsed_unit = cls._parse_unit_filter(unit_tujuan)
+        parsed_unit = await cls._resolve_unit_filter_async(session, unit_tujuan)
         start_dt, end_dt = cls._parse_date_range(date_from, date_to, label="tanggal")
         resolved_sort_by, resolved_sort_order = cls._parse_sort_params(sort_by, sort_order)
 
@@ -650,10 +671,9 @@ class WorkflowService:
                 )
             kategori_id = cat.id
 
-        unit_tujuan = (
-            ClassificationService.validate_target_unit_value(payload.unit_tujuan)
-            if payload.unit_tujuan is not None
-            else None
+        unit_tujuan_id, unit_tujuan = await cls._resolve_active_unit_for_write(
+            session,
+            payload.unit_tujuan,
         )
 
         now_utc = datetime.now(timezone.utc)
@@ -693,6 +713,7 @@ class WorkflowService:
                 kode_akses_expires_at=None,
                 ip_pengirim_hash=None,
                 kategori_id=kategori_id,
+                unit_tujuan_id=unit_tujuan_id,
                 unit_tujuan=unit_tujuan,
                 pelapor_id=None,
                 status_verifikasi=payload.status_verifikasi,
@@ -839,11 +860,12 @@ class WorkflowService:
             row.urgensi = payload.urgensi
 
         if "unit_tujuan" in fields:
-            row.unit_tujuan = (
-                ClassificationService.validate_target_unit_value(payload.unit_tujuan)
-                if payload.unit_tujuan is not None
-                else None
+            resolved_uid, resolved_uname = await cls._resolve_active_unit_for_write(
+                session,
+                payload.unit_tujuan,
             )
+            row.unit_tujuan_id = resolved_uid
+            row.unit_tujuan = resolved_uname
 
         aksi_label = "Pembaruan Kurasi Aspirasi"
         history_note = payload.catatan or "Pembaruan kurasi/visibilitas aspirasi oleh Ketua Komisi I."
@@ -1000,11 +1022,12 @@ class WorkflowService:
             row.urgensi = payload.urgensi
 
         if "unit_tujuan" in fields:
-            row.unit_tujuan = (
-                ClassificationService.validate_target_unit_value(payload.unit_tujuan)
-                if payload.unit_tujuan is not None
-                else None
+            resolved_uid, resolved_uname = await cls._resolve_active_unit_for_write(
+                session,
+                payload.unit_tujuan,
             )
+            row.unit_tujuan_id = resolved_uid
+            row.unit_tujuan = resolved_uname
 
         pic_user: Optional[Pengguna] = None
         if payload.penanggung_jawab_id is not None:
@@ -1161,7 +1184,7 @@ class WorkflowService:
             "INVALID_URGENCY_FILTER",
             "urgensi",
         )
-        parsed_unit = cls._parse_unit_filter(unit_tujuan)
+        parsed_unit = await cls._resolve_unit_filter_async(session, unit_tujuan)
         sla_start_dt, sla_end_dt = cls._parse_date_range(sla_from, sla_to, label="tenggat_sla")
         resolved_sort_by, resolved_sort_order = cls._parse_sort_params(sort_by, sort_order)
 
@@ -1507,11 +1530,12 @@ class WorkflowService:
         if "urgensi" in fields and payload.urgensi is not None:
             row.urgensi = payload.urgensi
         if "unit_tujuan" in fields:
-            row.unit_tujuan = (
-                ClassificationService.validate_target_unit_value(payload.unit_tujuan)
-                if payload.unit_tujuan is not None
-                else None
+            resolved_uid, resolved_uname = await cls._resolve_active_unit_for_write(
+                session,
+                payload.unit_tujuan,
             )
+            row.unit_tujuan_id = resolved_uid
+            row.unit_tujuan = resolved_uname
         if "dieskalasi" in fields and payload.dieskalasi is not None:
             row.dieskalasi = payload.dieskalasi
             if payload.dieskalasi is False and "tujuan_eskalasi" not in fields:

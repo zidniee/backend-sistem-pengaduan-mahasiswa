@@ -423,7 +423,7 @@ def test_wave451_graceful_degradation_o02_gating_privacy_logs_and_lifespan(
     application = create_app()
     with TestClient(application) as client:
         assert default_model_registry.state == ModelLoadState.READY
-        # OpenAPI route count matches active API surface (54 paths including /public/aspirations/{statistics,survey}, /dashboard, /reports & /advocacy)
-        assert len(application.openapi()["paths"]) == 54
+        # OpenAPI route count matches active API surface (56 paths including /public/aspirations/{statistics,survey}, /dashboard, /reports, /advocacy & /admin/meta/target-units)
+        assert len(application.openapi()["paths"]) == 56
         assert client.get("/health").status_code in {200, 503}
     assert default_model_registry.state == ModelLoadState.NOT_LOADED

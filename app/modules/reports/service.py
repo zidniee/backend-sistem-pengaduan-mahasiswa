@@ -370,6 +370,10 @@ class ReportsService:
         sla_status: Optional[SlaStatusFilter] = None,
         activity_type: Optional[ActivityTypeFilter] = None,
         recommendation_status: Optional[str] = None,
+        _resolved_unit_id: Optional[int] = None,
+        _resolved_unit_label: Optional[str] = None,
+        _resolved_unit_names: tuple[str, ...] = (),
+        _skip_sync_unit_parse: bool = False,
     ) -> ResolvedReportContext:
         allowed_filters = _ALLOWED_FILTERS_BY_TYPE[report_type]
         supplied_filters = {
@@ -430,7 +434,14 @@ class ReportsService:
         parsed_urg = WorkflowService._parse_enum_filter(
             urgensi, UrgensiAspirasi, "INVALID_URGENCY_FILTER", "urgensi"
         )
-        parsed_unit = WorkflowService._parse_unit_filter(unit_tujuan)
+        if _skip_sync_unit_parse:
+            parsed_unit = _resolved_unit_label
+            resolved_unit_id = _resolved_unit_id
+            resolved_unit_names = _resolved_unit_names
+        else:
+            parsed_unit = WorkflowService._parse_unit_filter(unit_tujuan)
+            resolved_unit_id = None
+            resolved_unit_names = (parsed_unit.lower(),) if parsed_unit else ()
         parsed_verif = WorkflowService._parse_enum_filter(
             status_verifikasi,
             StatusVerifikasi,
@@ -513,6 +524,59 @@ class ReportsService:
             date_to=eff_end_date,
             max_rows_tabular=int(settings.REPORT_MAX_ROWS_TABULAR),
             max_rows_pdf=int(settings.REPORT_MAX_ROWS_PDF),
+            unit_tujuan_id=resolved_unit_id,
+            unit_tujuan_match_names=resolved_unit_names,
+        )
+
+    @classmethod
+    async def resolve_context_async(
+        cls,
+        session: AsyncSession,
+        *,
+        report_type: ReportType,
+        privacy_mode: ModePrivasiEkspor = ModePrivasiEkspor.STANDAR_KELEMBAGAAN,
+        preset_periode: ReportPeriodPreset = ReportPeriodPreset.ALL,
+        period: Optional[str] = "all",
+        date_from: Optional[date] = None,
+        date_to: Optional[date] = None,
+        kategori_id: Optional[int] = None,
+        urgensi: Optional[str] = None,
+        unit_tujuan: Optional[str] = None,
+        status: Optional[str] = None,
+        status_verifikasi: Optional[str] = None,
+        fakultas_id: Optional[int] = None,
+        lokasi_id: Optional[int] = None,
+        penanggung_jawab_id: Optional[int] = None,
+        sla_status: Optional[SlaStatusFilter] = None,
+        activity_type: Optional[ActivityTypeFilter] = None,
+        recommendation_status: Optional[str] = None,
+    ) -> ResolvedReportContext:
+        raw_unit = unit_tujuan if (unit_tujuan and unit_tujuan.strip().lower() != "all") else None
+        spec = None
+        if raw_unit is not None and "unit_tujuan" in _ALLOWED_FILTERS_BY_TYPE[report_type]:
+            spec = await WorkflowService._resolve_unit_filter_async(session, raw_unit)
+        return cls.resolve_context(
+            report_type=report_type,
+            privacy_mode=privacy_mode,
+            preset_periode=preset_periode,
+            period=period,
+            date_from=date_from,
+            date_to=date_to,
+            kategori_id=kategori_id,
+            urgensi=urgensi,
+            unit_tujuan=unit_tujuan,
+            status=status,
+            status_verifikasi=status_verifikasi,
+            fakultas_id=fakultas_id,
+            lokasi_id=lokasi_id,
+            penanggung_jawab_id=penanggung_jawab_id,
+            sla_status=sla_status,
+            activity_type=activity_type,
+            recommendation_status=recommendation_status,
+            _resolved_unit_id=spec.unit_tujuan_id if spec else None,
+            _resolved_unit_label=spec.label if spec else None,
+            _resolved_unit_names=spec.match_names if spec else (),
+            _skip_sync_unit_parse=True,
         )
 
     @classmethod
@@ -585,7 +649,8 @@ class ReportsService:
         report_type: ReportType,
         payload: ReportExportRequest,
     ) -> ReportExportRecordResponse:
-        ctx = cls.resolve_context(
+        ctx = await cls.resolve_context_async(
+            session,
             report_type=report_type,
             privacy_mode=payload.privacy_mode,
             preset_periode=payload.preset_periode,

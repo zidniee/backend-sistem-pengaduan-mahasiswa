@@ -17,6 +17,7 @@ EXPECTED_TABLES = {
     "fakultas",
     "program_studi",
     "lokasi_kejadian",
+    "unit_tujuan",
     "pengguna",
     "profil_pengurus",
     "profil_mahasiswa",
@@ -42,7 +43,7 @@ EXPECTED_TABLES = {
 
 
 def test_orm_metadata_contains_all_expected_tables() -> None:
-    """Ensure all 24 expected tables are registered on Base.metadata."""
+    """Ensure all 25 expected tables are registered on Base.metadata."""
     assert set(Base.metadata.tables.keys()) == EXPECTED_TABLES
 
 

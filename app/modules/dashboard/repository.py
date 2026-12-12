@@ -21,6 +21,11 @@ from app.modules.classification.models import (
     StatusInferensiML,
     StatusValidasiML,
 )
+from app.modules.master.models import UnitTujuan
+from app.modules.master.query_helpers import (
+    build_target_unit_condition,
+    build_target_unit_grouping,
+)
 from app.modules.users.models import Pengguna, PeranPengguna, ProfilPengurus
 from app.modules.workflow.models import RiwayatPenugasan, RiwayatStatus
 from app.modules.workflow.transitions import ACTIVE_CASE_STATUSES
@@ -79,7 +84,7 @@ class DashboardRepository:
         *,
         kategori_id: Optional[int] = None,
         urgensi: Optional[UrgensiAspirasi] = None,
-        unit_tujuan: Optional[str] = None,
+        unit_tujuan: Optional[Any] = None,
         status: Optional[StatusAspirasi] = None,
     ) -> list[Any]:
         conditions: list[Any] = [Aspirasi.deleted_at.is_(None)]
@@ -88,7 +93,13 @@ class DashboardRepository:
         if urgensi is not None:
             conditions.append(Aspirasi.urgensi == urgensi)
         if unit_tujuan is not None:
-            conditions.append(Aspirasi.unit_tujuan == unit_tujuan)
+            unit_cond = build_target_unit_condition(
+                Aspirasi.unit_tujuan_id,
+                Aspirasi.unit_tujuan,
+                unit_tujuan,
+            )
+            if unit_cond is not None:
+                conditions.append(unit_cond)
         if status is not None:
             conditions.append(Aspirasi.status == status)
         return conditions
@@ -363,16 +374,21 @@ class DashboardRepository:
         )
         urg_rows = [dict(r) for r in (await session.execute(urg_stmt)).mappings().all()]
 
-        # 3. Target unit distribution (SQL GROUP BY)
-        unit_label = func.coalesce(Aspirasi.unit_tujuan, "Belum Ditentukan").label("unit_tujuan")
+        # 3. Target unit distribution (SQL GROUP BY relational FK `unit_tujuan_id`)
+        unit_label, unit_group_cols = build_target_unit_grouping(
+            Aspirasi.unit_tujuan_id,
+            Aspirasi.unit_tujuan,
+        )
         unit_stmt = (
             select(
-                unit_label,
+                unit_label.label("unit_tujuan"),
                 func.count(Aspirasi.id).label("jumlah_aspirasi"),
                 case_sum,
             )
+            .select_from(Aspirasi)
+            .outerjoin(UnitTujuan, Aspirasi.unit_tujuan_id == UnitTujuan.id)
             .where(*conditions)
-            .group_by(unit_label)
+            .group_by(*unit_group_cols)
             .order_by(func.count(Aspirasi.id).desc(), unit_label.asc())
         )
         unit_rows = [dict(r) for r in (await session.execute(unit_stmt)).mappings().all()]

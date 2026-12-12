@@ -15,6 +15,7 @@ from app.modules.aspirations.models import (
     UrgensiAspirasi,
 )
 from app.modules.classification.models import PrediksiML, RiwayatValidasiKlasifikasi
+from app.modules.master.query_helpers import build_target_unit_condition
 from app.modules.users.models import Pengguna
 from app.modules.workflow.models import RiwayatPenugasan, RiwayatStatus
 from app.modules.workflow.transitions import ACTIVE_CASE_STATUSES
@@ -103,7 +104,7 @@ class WorkflowRepository:
         status: Optional[StatusAspirasi] = None,
         urgensi: Optional[UrgensiAspirasi] = None,
         kategori_id: Optional[int] = None,
-        unit_tujuan: Optional[str] = None,
+        unit_tujuan: Optional[Any] = None,
         date_from: Optional[datetime] = None,
         date_to: Optional[datetime] = None,
         sla_from: Optional[datetime] = None,
@@ -132,7 +133,13 @@ class WorkflowRepository:
         if kategori_id is not None:
             conditions.append(Aspirasi.kategori_id == kategori_id)
         if unit_tujuan is not None:
-            conditions.append(Aspirasi.unit_tujuan == unit_tujuan)
+            unit_cond = build_target_unit_condition(
+                Aspirasi.unit_tujuan_id,
+                Aspirasi.unit_tujuan,
+                unit_tujuan,
+            )
+            if unit_cond is not None:
+                conditions.append(unit_cond)
         if date_from is not None:
             conditions.append(Aspirasi.created_at >= date_from)
         if date_to is not None:

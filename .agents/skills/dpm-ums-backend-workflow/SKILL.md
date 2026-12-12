@@ -17,6 +17,7 @@ endpoint API, migrasi Alembic, atau komponen ML di `app/` dan `test/`.
 3. Di PowerShell 5.1, gunakan `.\.venv\Scripts\python.exe` secara langsung; jangan memakai `&&` / `||` atau utilitas POSIX (`grep`, `head`, `rm -rf`).
 4. Cek `docs` untuk daftar endpoint, model, dan migrasi yang terdokumentasi. Jika ada perubahan, perbarui dokumen tersebut.
 5. Cek `docs/PRD.md` untuk daftar endpoint, model, dan migrasi yang terdokumentasi. Jika ada perubahan, perbarui dokumen tersebut.
+6. Jika perubahan dilakukan di frontend, periksa skill `../sistem-pengaduan-aspirasi-mahasiswa/.agents/skills/dpm-ums-frontend-integration/SKILL.md` dan `../sistem-pengaduan-aspirasi-mahasiswa/GEMINI.md` untuk prosedur sinkronisasi dan verifikasi.
 
 
 ## 2. Pola Teknis Penting di Repo Ini

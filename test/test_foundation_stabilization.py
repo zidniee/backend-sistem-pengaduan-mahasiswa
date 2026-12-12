@@ -74,7 +74,7 @@ def test_standalone_model_and_policy_imports_have_no_circular_import() -> None:
         "from app.modules.advocacy.repository import AdvocacyRepository",
         "from app.modules.advocacy.service import AdvocacyService",
         "from app.modules.advocacy.router import router as advocacy_router",
-        "from app.main import app; assert len(app.openapi()['paths']) == 54",
+        "from app.main import app; assert len(app.openapi()['paths']) == 56",
     ]
     for stmt in import_statements:
         proc = subprocess.run(
@@ -91,7 +91,7 @@ def test_standalone_model_and_policy_imports_have_no_circular_import() -> None:
 def test_base_metadata_and_alembic_detect_all_20_models(
     isolated_test_db: TestDatabaseContext,
 ) -> None:
-    """Base.metadata must expose all 24 tables in fresh process and Alembic check must report zero drift."""
+    """Base.metadata must expose all 25 tables in fresh process and Alembic check must report zero drift."""
     meta_proc = subprocess.run(
         [
             sys.executable,
@@ -99,7 +99,7 @@ def test_base_metadata_and_alembic_detect_all_20_models(
             (
                 "from app.models import Base; "
                 "tables = sorted(Base.metadata.tables.keys()); "
-                "assert len(tables) == 24, f'Expected 24 tables, got {len(tables)}: {tables}'"
+                "assert len(tables) == 25, f'Expected 25 tables, got {len(tables)}: {tables}'"
             ),
         ],
         cwd=str(BACKEND_ROOT),

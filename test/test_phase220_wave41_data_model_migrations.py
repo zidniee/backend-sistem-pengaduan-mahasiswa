@@ -408,12 +408,12 @@ def test_alembic_wave41_roundtrip_check_and_rollback_safety_guards(
         conn.close()
 
     try:
-        # 1. Single linear head == 1a2b3c4d5e08
+        # 1. Single linear head == 1a2b3c4d5e09
         heads_proc = _run_alembic(["heads"], safe_target.async_url)
         assert heads_proc.returncode == 0, heads_proc.stderr
         head_lines = [line.strip() for line in heads_proc.stdout.splitlines() if line.strip()]
         assert len(head_lines) == 1
-        assert head_lines[0].startswith("1a2b3c4d5e08")
+        assert head_lines[0].startswith("1a2b3c4d5e09")
 
         # 2. Clean upgrade from base -> 47c83f604605 -> head (simulating non-empty existing DB)
         up_old = _run_alembic(["upgrade", "47c83f604605"], safe_target.async_url)
@@ -425,6 +425,10 @@ def test_alembic_wave41_roundtrip_check_and_rollback_safety_guards(
         # 3. alembic check must report zero ORM/migration drift
         chk_proc = _run_alembic(["check"], safe_target.async_url)
         assert chk_proc.returncode == 0, f"Alembic drift detected:\n{chk_proc.stdout}\n{chk_proc.stderr}"
+
+        # 3a-000. Reversible downgrade of 1a2b3c4d5e09 -> 1a2b3c4d5e08
+        down_m9_ok = _run_alembic(["downgrade", "1a2b3c4d5e08"], safe_target.async_url)
+        assert down_m9_ok.returncode == 0, f"{down_m9_ok.stdout}\n{down_m9_ok.stderr}"
 
         # 3a-00. Reversible downgrade of 1a2b3c4d5e08 -> 1a2b3c4d5e07
         down_m8_ok = _run_alembic(["downgrade", "1a2b3c4d5e07"], safe_target.async_url)

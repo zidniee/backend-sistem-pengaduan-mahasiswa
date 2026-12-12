@@ -12,6 +12,7 @@ from app.models.base import (
 )
 
 if TYPE_CHECKING:
+    from app.modules.advocacy.models import Audiensi, RekomendasiIsu
     from app.modules.aspirations.models import Aspirasi
     from app.modules.users.models import ProfilMahasiswa
 
@@ -126,4 +127,42 @@ class LokasiKejadian(Base, TimestampMixin, SoftDeleteMixin):
     aspirasi_list: Mapped[List["Aspirasi"]] = relationship(
         "Aspirasi",
         back_populates="lokasi",
+    )
+
+
+class UnitTujuan(Base, TimestampMixin, SoftDeleteMixin):
+    """Master table for operational destination units, decoupled from frozen ML class labels."""
+
+    __tablename__ = "unit_tujuan"
+    __table_args__ = (
+        UniqueConstraint("kode", name="uq_unit_tujuan_kode"),
+        UniqueConstraint("nama", name="uq_unit_tujuan_nama"),
+        UniqueConstraint("ml_class_label", name="uq_unit_tujuan_ml_class"),
+        Index("idx_unit_tujuan_active", "is_active", "deleted_at", "nama"),
+        MYSQL_TABLE_OPTS,
+    )
+
+    id: Mapped[int] = mapped_column(INTEGER(unsigned=True), primary_key=True, autoincrement=True)
+    kode: Mapped[str] = mapped_column(String(30), nullable=False)
+    nama: Mapped[str] = mapped_column(String(150), nullable=False)
+    deskripsi: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    ml_class_label: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default=text("1"),
+        nullable=False,
+    )
+
+    aspirasi_list: Mapped[List["Aspirasi"]] = relationship(
+        "Aspirasi",
+        back_populates="unit_tujuan_ref",
+    )
+    audiensi_list: Mapped[List["Audiensi"]] = relationship(
+        "Audiensi",
+        back_populates="unit_tujuan_ref",
+    )
+    rekomendasi_isu_list: Mapped[List["RekomendasiIsu"]] = relationship(
+        "RekomendasiIsu",
+        back_populates="unit_tujuan_ref",
     )

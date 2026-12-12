@@ -194,6 +194,7 @@ def test_wave43_authorization_matrix_and_granular_permissions(
         "/api/v1/admin/meta/study-programs",
         "/api/v1/admin/meta/locations",
         "/api/v1/admin/meta/categories",
+        "/api/v1/admin/meta/target-units",
     )
     public_meta_paths = (
         "/api/v1/meta/faculties",
@@ -204,16 +205,14 @@ def test_wave43_authorization_matrix_and_granular_permissions(
 
     try:
         with TestClient(app) as client:
-            # 1. Public metadata is readable without auth; mutations return 405
+            # 1. Public metadata (4 form domains only) is readable without auth; mutations return 405
             for path in public_meta_paths:
                 assert client.get(path).status_code == 200, path
                 assert client.post(path, json={}).status_code == 405, path
 
-            # 2. /meta/target-units returns canonical 13 units while admin CRUD remains disabled (404)
-            r_units = client.get("/api/v1/meta/target-units")
-            assert r_units.status_code == 200
-            assert len(r_units.json()["target_units"]) == 13
-            assert client.get("/api/v1/admin/meta/target-units").status_code == 404
+            # 2. Target units is no longer public (404 on /meta/target-units, 401 on /dashboard/meta/target-units)
+            assert client.get("/api/v1/meta/target-units").status_code == 404
+            assert client.get("/api/v1/dashboard/meta/target-units").status_code == 401
 
             # 3. Unauthenticated access to all master CRUD endpoints -> 401
             for path in admin_collections:

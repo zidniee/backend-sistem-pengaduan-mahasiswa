@@ -1,13 +1,13 @@
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.modules.advocacy.models import RekomendasiIsu
+from app.modules.advocacy.models import Audiensi, RekomendasiIsu
 from app.modules.aspirations.models import Aspirasi, Kategori
 from app.modules.classification.models import PrediksiML, RiwayatValidasiKlasifikasi
-from app.modules.master.models import Fakultas, LokasiKejadian, ProgramStudi
+from app.modules.master.models import Fakultas, LokasiKejadian, ProgramStudi, UnitTujuan
 from app.modules.users.models import ProfilMahasiswa
 
 
@@ -84,6 +84,18 @@ class MasterDataRepository:
                 LokasiKejadian.lantai.asc(),
                 LokasiKejadian.id.asc(),
             )
+        )
+        return list((await session.execute(stmt)).scalars().all())
+
+    @staticmethod
+    async def list_active_target_units(session: AsyncSession) -> List[UnitTujuan]:
+        stmt = (
+            select(UnitTujuan)
+            .where(
+                UnitTujuan.is_active.is_(True),
+                UnitTujuan.deleted_at.is_(None),
+            )
+            .order_by(UnitTujuan.nama.asc(), UnitTujuan.id.asc())
         )
         return list((await session.execute(stmt)).scalars().all())
 
@@ -614,4 +626,212 @@ class MasterDataRepository:
             "prediksi_ml": prediksi_count,
             "riwayat_validasi_klasifikasi": validasi_count,
             "rekomendasi_isu": rekomendasi_count,
+        }
+
+    # -----------------------------------------------------------------------
+    # Unit Tujuan CRUD Helpers
+    # -----------------------------------------------------------------------
+
+    _TARGET_UNIT_SORT_MAP: Dict[str, Any] = {
+        "id": UnitTujuan.id,
+        "kode": UnitTujuan.kode,
+        "nama": UnitTujuan.nama,
+        "is_active": UnitTujuan.is_active,
+        "created_at": UnitTujuan.created_at,
+        "updated_at": UnitTujuan.updated_at,
+    }
+
+    @classmethod
+    async def list_target_units(
+        cls,
+        session: AsyncSession,
+        *,
+        page: int,
+        limit: int,
+        search: Optional[str] = None,
+        is_active: Optional[bool] = None,
+        include_deleted: bool = False,
+        sort_by: str = "id",
+        sort_order: str = "asc",
+    ) -> Tuple[List[UnitTujuan], int]:
+        conditions = []
+        if not include_deleted:
+            conditions.append(UnitTujuan.deleted_at.is_(None))
+        if is_active is not None:
+            conditions.append(UnitTujuan.is_active.is_(is_active))
+        if search and search.strip():
+            escaped = _escape_like_pattern(search.strip())
+            term = f"%{escaped}%"
+            conditions.append(
+                or_(
+                    UnitTujuan.kode.ilike(term, escape="\\"),
+                    UnitTujuan.nama.ilike(term, escape="\\"),
+                    UnitTujuan.deskripsi.ilike(term, escape="\\"),
+                )
+            )
+
+        count_stmt = select(func.count(UnitTujuan.id)).where(*conditions)
+        total_items = int((await session.execute(count_stmt)).scalar_one() or 0)
+
+        order_clauses = _build_order_clauses(
+            cls._TARGET_UNIT_SORT_MAP,
+            UnitTujuan.id,
+            sort_by,
+            sort_order,
+        )
+        items_stmt = (
+            select(UnitTujuan)
+            .where(*conditions)
+            .order_by(*order_clauses)
+            .offset((page - 1) * limit)
+            .limit(limit)
+        )
+        items = list((await session.execute(items_stmt)).scalars().all())
+        return items, total_items
+
+    @staticmethod
+    async def get_target_unit_by_id(
+        session: AsyncSession,
+        target_unit_id: int,
+        *,
+        include_deleted: bool = False,
+    ) -> Optional[UnitTujuan]:
+        conditions = [UnitTujuan.id == target_unit_id]
+        if not include_deleted:
+            conditions.append(UnitTujuan.deleted_at.is_(None))
+        stmt = select(UnitTujuan).where(*conditions)
+        return (await session.execute(stmt)).scalar_one_or_none()
+
+    @staticmethod
+    async def target_unit_exists_by_kode(
+        session: AsyncSession,
+        kode: str,
+        *,
+        exclude_id: Optional[int] = None,
+    ) -> bool:
+        conditions = [func.lower(UnitTujuan.kode) == kode.strip().lower()]
+        if exclude_id is not None:
+            conditions.append(UnitTujuan.id != exclude_id)
+        stmt = select(func.count(UnitTujuan.id)).where(*conditions)
+        return int((await session.execute(stmt)).scalar_one() or 0) > 0
+
+    @staticmethod
+    async def target_unit_exists_by_nama(
+        session: AsyncSession,
+        nama: str,
+        *,
+        exclude_id: Optional[int] = None,
+    ) -> bool:
+        conditions = [func.lower(UnitTujuan.nama) == nama.strip().lower()]
+        if exclude_id is not None:
+            conditions.append(UnitTujuan.id != exclude_id)
+        stmt = select(func.count(UnitTujuan.id)).where(*conditions)
+        return int((await session.execute(stmt)).scalar_one() or 0) > 0
+
+    @staticmethod
+    async def count_target_unit_references(
+        session: AsyncSession,
+        target_unit: UnitTujuan,
+    ) -> Dict[str, int]:
+        unit_id = target_unit.id
+        candidate_labels = {target_unit.nama.strip().lower()}
+        if target_unit.ml_class_label:
+            candidate_labels.add(target_unit.ml_class_label.strip().lower())
+
+        aspirasi_count = int(
+            (
+                await session.execute(
+                    select(func.count(Aspirasi.id)).where(
+                        or_(
+                            Aspirasi.unit_tujuan_id == unit_id,
+                            and_(
+                                Aspirasi.unit_tujuan_id.is_(None),
+                                func.lower(Aspirasi.unit_tujuan).in_(candidate_labels),
+                            ),
+                        )
+                    )
+                )
+            ).scalar_one()
+            or 0
+        )
+        audiensi_count = int(
+            (
+                await session.execute(
+                    select(func.count(Audiensi.id)).where(
+                        or_(
+                            Audiensi.unit_tujuan_id == unit_id,
+                            and_(
+                                Audiensi.unit_tujuan_id.is_(None),
+                                func.lower(Audiensi.unit_tujuan).in_(candidate_labels),
+                            ),
+                        )
+                    )
+                )
+            ).scalar_one()
+            or 0
+        )
+        rekomendasi_count = int(
+            (
+                await session.execute(
+                    select(func.count(RekomendasiIsu.id)).where(
+                        or_(
+                            RekomendasiIsu.unit_tujuan_id == unit_id,
+                            and_(
+                                RekomendasiIsu.unit_tujuan_id.is_(None),
+                                func.lower(RekomendasiIsu.unit_tujuan).in_(candidate_labels),
+                            ),
+                        )
+                    )
+                )
+            ).scalar_one()
+            or 0
+        )
+        prediksi_conds = [PrediksiML.prediksi_unit_tujuan_id == unit_id]
+        if target_unit.ml_class_label:
+            prediksi_conds.append(
+                and_(
+                    PrediksiML.prediksi_unit_tujuan_id.is_(None),
+                    func.lower(PrediksiML.prediksi_unit_tujuan)
+                    == target_unit.ml_class_label.strip().lower(),
+                )
+            )
+        prediksi_count = int(
+            (
+                await session.execute(
+                    select(func.count(PrediksiML.id)).where(or_(*prediksi_conds))
+                )
+            ).scalar_one()
+            or 0
+        )
+        validasi_count = int(
+            (
+                await session.execute(
+                    select(func.count(RiwayatValidasiKlasifikasi.id)).where(
+                        or_(
+                            RiwayatValidasiKlasifikasi.awal_unit_tujuan_id == unit_id,
+                            RiwayatValidasiKlasifikasi.final_unit_tujuan_id == unit_id,
+                            and_(
+                                RiwayatValidasiKlasifikasi.awal_unit_tujuan_id.is_(None),
+                                func.lower(RiwayatValidasiKlasifikasi.awal_unit_tujuan).in_(
+                                    candidate_labels
+                                ),
+                            ),
+                            and_(
+                                RiwayatValidasiKlasifikasi.final_unit_tujuan_id.is_(None),
+                                func.lower(RiwayatValidasiKlasifikasi.final_unit_tujuan).in_(
+                                    candidate_labels
+                                ),
+                            ),
+                        )
+                    )
+                )
+            ).scalar_one()
+            or 0
+        )
+        return {
+            "aspirasi": aspirasi_count,
+            "audiensi": audiensi_count,
+            "rekomendasi_isu": rekomendasi_count,
+            "prediksi_ml": prediksi_count,
+            "riwayat_validasi_klasifikasi": validasi_count,
         }

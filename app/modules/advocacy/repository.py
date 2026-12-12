@@ -4,9 +4,9 @@ from collections import defaultdict
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from app.core.exceptions import NotFoundException
 from app.modules.advocacy.models import (
@@ -19,6 +19,11 @@ from app.modules.advocacy.models import (
     StatusRekomendasiIsu,
 )
 from app.modules.aspirations.models import Aspirasi, Kategori, UrgensiAspirasi
+from app.modules.master.models import UnitTujuan
+from app.modules.master.query_helpers import (
+    build_target_unit_condition,
+    build_target_unit_grouping,
+)
 from app.modules.users.models import Pengguna
 
 
@@ -39,7 +44,7 @@ class AdvocacyRepository:
         *,
         search: Optional[str],
         status: Optional[StatusAudiensi],
-        unit_tujuan: Optional[str],
+        unit_tujuan: Optional[Any],
         date_from: Optional[date],
         date_to: Optional[date],
         page: int,
@@ -59,7 +64,13 @@ class AdvocacyRepository:
         if status is not None:
             conditions.append(Audiensi.status == status)
         if unit_tujuan is not None:
-            conditions.append(Audiensi.unit_tujuan == unit_tujuan)
+            unit_cond = build_target_unit_condition(
+                Audiensi.unit_tujuan_id,
+                Audiensi.unit_tujuan,
+                unit_tujuan,
+            )
+            if unit_cond is not None:
+                conditions.append(unit_cond)
         if date_from is not None:
             conditions.append(Audiensi.tanggal >= date_from)
         if date_to is not None:
@@ -201,6 +212,7 @@ class AdvocacyRepository:
         tanggal: date,
         waktu_label: Optional[str],
         lokasi: Optional[str],
+        unit_tujuan_id: Optional[int] = None,
         unit_tujuan: str,
         pimpinan_id: Optional[int],
         status: StatusAudiensi,
@@ -212,6 +224,7 @@ class AdvocacyRepository:
             tanggal=tanggal,
             waktu_label=waktu_label,
             lokasi=lokasi,
+            unit_tujuan_id=unit_tujuan_id,
             unit_tujuan=unit_tujuan,
             pimpinan_id=pimpinan_id,
             status=status,
@@ -280,7 +293,7 @@ class AdvocacyRepository:
         search: Optional[str],
         kategori_id: Optional[int],
         urgensi: Optional[UrgensiAspirasi],
-        unit_tujuan: Optional[str],
+        unit_tujuan: Optional[Any],
         cakupan_kampus: Optional[str],
         status: Optional[StatusRekomendasiIsu],
         page: int,
@@ -302,7 +315,13 @@ class AdvocacyRepository:
         if urgensi is not None:
             conditions.append(RekomendasiIsu.urgensi == urgensi)
         if unit_tujuan is not None:
-            conditions.append(RekomendasiIsu.unit_tujuan == unit_tujuan)
+            unit_cond = build_target_unit_condition(
+                RekomendasiIsu.unit_tujuan_id,
+                RekomendasiIsu.unit_tujuan,
+                unit_tujuan,
+            )
+            if unit_cond is not None:
+                conditions.append(unit_cond)
         if cakupan_kampus and cakupan_kampus.strip():
             conditions.append(RekomendasiIsu.cakupan_kampus.ilike(f"%{cakupan_kampus.strip()}%"))
         if status is not None:
@@ -334,6 +353,7 @@ class AdvocacyRepository:
         judul: str,
         kategori_id: int,
         cakupan_kampus: str,
+        unit_tujuan_id: Optional[int] = None,
         unit_tujuan: str,
         urgensi: UrgensiAspirasi,
         status: StatusRekomendasiIsu,
@@ -345,6 +365,7 @@ class AdvocacyRepository:
             judul=judul,
             kategori_id=kategori_id,
             cakupan_kampus=cakupan_kampus,
+            unit_tujuan_id=unit_tujuan_id,
             unit_tujuan=unit_tujuan,
             urgensi=urgensi,
             status=status,
@@ -402,22 +423,28 @@ class AdvocacyRepository:
             end_utc=ctx.period_end_utc,
         )
 
+        asp_unit_label, asp_unit_group_cols = build_target_unit_grouping(
+            Aspirasi.unit_tujuan_id,
+            Aspirasi.unit_tujuan,
+        )
         cluster_rows = (
             await session.execute(
                 select(
                     Aspirasi.kategori_id.label("kategori_id"),
                     func.coalesce(Kategori.nama, "Belum Dikategorikan").label("kategori_nama"),
-                    func.coalesce(Aspirasi.unit_tujuan, "Belum Ditentukan").label("unit_tujuan"),
+                    Aspirasi.unit_tujuan_id.label("unit_tujuan_id"),
+                    asp_unit_label.label("unit_tujuan"),
                     Aspirasi.urgensi.label("urgensi"),
                     func.count(Aspirasi.id).label("jumlah_aspirasi"),
                 )
                 .select_from(Aspirasi)
                 .outerjoin(Kategori, Aspirasi.kategori_id == Kategori.id)
+                .outerjoin(UnitTujuan, Aspirasi.unit_tujuan_id == UnitTujuan.id)
                 .where(*asp_conds)
                 .group_by(
                     Aspirasi.kategori_id,
                     Kategori.nama,
-                    Aspirasi.unit_tujuan,
+                    *asp_unit_group_cols,
                     Aspirasi.urgensi,
                 )
                 .order_by(
@@ -428,6 +455,12 @@ class AdvocacyRepository:
             )
         ).mappings().all()
 
+        unit_rec_alias = aliased(UnitTujuan)
+        rec_unit_label = func.coalesce(
+            unit_rec_alias.nama,
+            RekomendasiIsu.unit_tujuan,
+            "Belum Ditentukan",
+        ).label("unit_tujuan")
         rec_rows = (
             await session.execute(
                 select(
@@ -436,25 +469,48 @@ class AdvocacyRepository:
                     RekomendasiIsu.judul,
                     RekomendasiIsu.kategori_id,
                     func.coalesce(Kategori.nama, "Belum Dikategorikan").label("kategori_nama"),
-                    RekomendasiIsu.unit_tujuan,
+                    RekomendasiIsu.unit_tujuan_id.label("unit_tujuan_id"),
+                    rec_unit_label,
                     RekomendasiIsu.urgensi,
                     RekomendasiIsu.cakupan_kampus,
                     RekomendasiIsu.status,
                 )
                 .select_from(RekomendasiIsu)
                 .outerjoin(Kategori, RekomendasiIsu.kategori_id == Kategori.id)
+                .outerjoin(unit_rec_alias, RekomendasiIsu.unit_tujuan_id == unit_rec_alias.id)
                 .where(*rec_conds)
                 .order_by(RekomendasiIsu.created_at.desc(), RekomendasiIsu.id.desc())
             )
         ).mappings().all()
 
+        unit_rows = (
+            await session.execute(
+                select(UnitTujuan.id, UnitTujuan.nama, UnitTujuan.ml_class_label)
+            )
+        ).all()
+        unit_name_to_id: Dict[str, int] = {}
+        for row in unit_rows:
+            if row.nama:
+                unit_name_to_id[str(row.nama).strip().lower()] = int(row.id)
+            if row.ml_class_label:
+                unit_name_to_id.setdefault(str(row.ml_class_label).strip().lower(), int(row.id))
+
+        def _cluster_unit_key(unit_id: Any, unit_name: str) -> str:
+            if unit_id is not None:
+                return f"id:{int(unit_id)}"
+            resolved_id = unit_name_to_id.get(unit_name.strip().lower())
+            if resolved_id is not None:
+                return f"id:{resolved_id}"
+            return f"str:{unit_name}"
+
         rec_by_cluster: Dict[Tuple[Optional[int], str, str], List[Dict[str, Any]]] = defaultdict(list)
         for rec in rec_rows:
             urg_str = rec["urgensi"].value if hasattr(rec["urgensi"], "value") else str(rec["urgensi"])
             st_str = rec["status"].value if hasattr(rec["status"], "value") else str(rec["status"])
+            unit_name = str(rec["unit_tujuan"])
             key = (
                 int(rec["kategori_id"]) if rec["kategori_id"] is not None else None,
-                str(rec["unit_tujuan"]),
+                _cluster_unit_key(rec["unit_tujuan_id"], unit_name),
                 urg_str,
             )
             rec_by_cluster[key].append(
@@ -465,6 +521,7 @@ class AdvocacyRepository:
                     "cakupan_kampus": str(rec["cakupan_kampus"]),
                     "status": st_str,
                     "kategori_nama": str(rec["kategori_nama"]),
+                    "unit_tujuan": unit_name,
                 }
             )
 
@@ -476,7 +533,7 @@ class AdvocacyRepository:
             kat_id = int(cl["kategori_id"]) if cl["kategori_id"] is not None else None
             unit_str = str(cl["unit_tujuan"])
             urg_str = cl["urgensi"].value if hasattr(cl["urgensi"], "value") else str(cl["urgensi"])
-            key = (kat_id, unit_str, urg_str)
+            key = (kat_id, _cluster_unit_key(cl["unit_tujuan_id"], unit_str), urg_str)
             linked_recs = rec_by_cluster.get(key, [])
             if filter_by_rec_status and not linked_recs:
                 continue
@@ -505,12 +562,12 @@ class AdvocacyRepository:
         for key, linked_recs in rec_by_cluster.items():
             if key in seen_keys:
                 continue
-            kat_id, unit_str, urg_str = key
+            kat_id, _unit_key, urg_str = key
             clusters.append(
                 {
                     "kategori_id": kat_id,
                     "kategori_nama": linked_recs[0]["kategori_nama"],
-                    "unit_tujuan": unit_str,
+                    "unit_tujuan": linked_recs[0]["unit_tujuan"],
                     "urgensi": urg_str,
                     "jumlah_aspirasi": 0,
                     "rekomendasi_terkait": [

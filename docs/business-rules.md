@@ -383,7 +383,7 @@ stateDiagram-v2
 
 ### 11.2 Ringkasan Item `OPEN` (Tidak Menghalangi Tahap 2–3, Diisi di Tahap Berikutnya)
 1. **`O-01` (Terselesaikan — Integrasi ML):** 9 kategori final diselaraskan sesuai artifact & dataset (`app/modules/classification/artifacts/model_result/pipeline_aspirasi_ums.joblib`) melalui migrasi [1a2b3c4d5e07](../alembic/versions/1a2b3c4d5e07_sync_ml_categories_and_calibrated_probs.py) dan [seed.py](../app/models/seed.py).
-2. **`O-02` (Terselesaikan — 13 Unit Tujuan):** 13 label unit tujuan kanonik diaktifkan (`ML_ENABLE_TARGET_UNIT=True`) pada kolom `VARCHAR(150)` eksisting + validasi kanonik dan `GET /api/v1/meta/target-units`.
+2. **`O-02` (Terselesaikan — 13 Unit Tujuan):** 13 label unit tujuan kanonik diaktifkan (`ML_ENABLE_TARGET_UNIT=True`) beserta tabel master `unit_tujuan` (revisi `1a2b3c4d5e09`), CRUD `master.unit_tujuan.manage`, dan endpoint baca internal terautentikasi `GET /api/v1/dashboard/meta/target-units` (menggantikan `/api/v1/meta/target-units` yang telah dihapus dari rute publik).
 3. **`O-03`:** Kebijakan pemulihan / kirim ulang kode akses rahasia bagi pelapor tanpa login yang menyertakan email sebelum batas 30 hari pasca-`Selesai`.
 4. **`O-04` (Rincian Tugas Tambahan `super_admin`):** Peran `super_admin` dipertahankan terpisah dari operasional Komisi I dan tidak otomatis mengelola master data formulir aspirasi; rincian kewenangan tambahan di luar `user.manage` tetap belum ditentukan (`OPEN`).
 *(Catatan: Isi data operasional `fakultas`, `program_studi`, dan `lokasi_kejadian` tidak lagi menjadi blocker karena telah diputuskan `DECIDED` dikosongkan pada awal sistem untuk diisi langsung oleh Ketua Komisi I (`koordinator`), sementara pengujian otomatis memakai fixture data UMS.)*

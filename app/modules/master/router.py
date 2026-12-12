@@ -18,10 +18,14 @@ from app.modules.master.schemas import (
     AdminStudyProgramDetailResponse,
     AdminStudyProgramListResponse,
     AdminStudyProgramMutationResponse,
+    AdminTargetUnitDetailResponse,
+    AdminTargetUnitListResponse,
+    AdminTargetUnitMutationResponse,
     CategoryCreateRequest,
     CategoryUpdateRequest,
     FacultyCreateRequest,
     FacultyUpdateRequest,
+    InternalTargetUnitListResponse,
     LocationCreateRequest,
     LocationUpdateRequest,
     PublicFacultyListResponse,
@@ -29,13 +33,36 @@ from app.modules.master.schemas import (
     PublicStudyProgramListResponse,
     StudyProgramCreateRequest,
     StudyProgramUpdateRequest,
+    TargetUnitCreateRequest,
+    TargetUnitUpdateRequest,
 )
 from app.modules.master.service import MasterDataService
-from app.modules.rbac import AuthorizationContext, PermissionCode, require_permissions
+from app.modules.rbac import (
+    AuthorizationContext,
+    PermissionCode,
+    require_any_permission,
+    require_permissions,
+)
 
 public_meta_router = APIRouter(prefix="/meta", tags=["Metadata"])
+internal_meta_router = APIRouter(prefix="/dashboard/meta", tags=["Internal Metadata"])
 admin_master_router = APIRouter(prefix="/admin/meta", tags=["Master Data Management"])
 router = APIRouter()
+
+ReadTargetUnitsAuth = Annotated[
+    AuthorizationContext,
+    Depends(
+        require_any_permission(
+            PermissionCode.ASPIRATION_VIEW,
+            PermissionCode.ASPIRATION_ASSIGN,
+            PermissionCode.CLASSIFICATION_VALIDATE,
+            PermissionCode.DASHBOARD_VIEW,
+            PermissionCode.ADVOCACY_MANAGE,
+            PermissionCode.REPORT_EXPORT,
+            PermissionCode.MASTER_UNIT_TUJUAN_MANAGE,
+        )
+    ),
+]
 
 ManageFacultyAuth = Annotated[
     AuthorizationContext,
@@ -52,6 +79,10 @@ ManageLocationAuth = Annotated[
 ManageCategoryAuth = Annotated[
     AuthorizationContext,
     Depends(require_permissions(PermissionCode.MASTER_KATEGORI_MANAGE)),
+]
+ManageTargetUnitAuth = Annotated[
+    AuthorizationContext,
+    Depends(require_permissions(PermissionCode.MASTER_UNIT_TUJUAN_MANAGE)),
 ]
 CsrfProtection = Annotated[None, Depends(require_csrf)]
 
@@ -120,6 +151,31 @@ async def list_public_study_programs(
 async def list_public_locations(db: DatabaseSession) -> PublicLocationListResponse:
     """Return active, non-deleted incident locations for public form selection."""
     return await MasterDataService.list_public_locations(db)
+
+
+# ===========================================================================
+# 1b. Internal Authenticated Metadata Endpoints (/api/v1/dashboard/meta/*)
+# ===========================================================================
+
+
+@internal_meta_router.get(
+    "/target-units",
+    response_model=InternalTargetUnitListResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Ambil daftar unit tujuan aktif untuk operasional internal",
+    description=(
+        "Mengambil daftar master unit tujuan aktif (`is_active=True`, `deleted_at IS NULL`) "
+        "khusus untuk proses internal terautentikasi (validasi HITL, workflow, advokasi, laporan, "
+        "dashboard, dan pengelolaan master)."
+    ),
+    responses=_ADMIN_ERROR_RESPONSES,
+)
+async def list_internal_target_units(
+    _actor_ctx: ReadTargetUnitsAuth,
+    db: DatabaseSession,
+) -> InternalTargetUnitListResponse:
+    """Return active non-deleted target units strictly for authorized internal actors."""
+    return await MasterDataService.list_internal_target_units(db)
 
 
 # ===========================================================================
@@ -594,5 +650,123 @@ async def admin_delete_category(
     )
 
 
+# ===========================================================================
+# 6. Admin Master Data — Unit Tujuan (/api/v1/admin/meta/target-units)
+# ===========================================================================
+
+
+@admin_master_router.get(
+    "/target-units",
+    response_model=AdminTargetUnitListResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Daftar master unit tujuan terpaginasi (master.unit_tujuan.manage)",
+    responses=_ADMIN_ERROR_RESPONSES,
+)
+async def admin_list_target_units(
+    _actor_ctx: ManageTargetUnitAuth,
+    db: DatabaseSession,
+    page: int = Query(1, ge=1),
+    limit: int = Query(10, ge=1, le=100),
+    search: Optional[str] = Query(None, max_length=150),
+    status_filter: Optional[str] = Query(None, alias="status", max_length=20),
+    include_deleted: bool = Query(False),
+    sort_by: str = Query("id", max_length=40),
+    sort_order: str = Query("asc", max_length=10),
+) -> AdminTargetUnitListResponse:
+    return await MasterDataService.list_target_units(
+        db,
+        page=page,
+        limit=limit,
+        search=search,
+        status=status_filter,
+        include_deleted=include_deleted,
+        sort_by=sort_by,
+        sort_order=sort_order,
+    )
+
+
+@admin_master_router.get(
+    "/target-units/{target_unit_id}",
+    response_model=AdminTargetUnitDetailResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Detail master unit tujuan beserta ringkasan referensi",
+    responses=_ADMIN_ERROR_RESPONSES,
+)
+async def admin_get_target_unit_detail(
+    _actor_ctx: ManageTargetUnitAuth,
+    db: DatabaseSession,
+    target_unit_id: int = Path(..., ge=1),
+    include_deleted: bool = Query(False),
+) -> AdminTargetUnitDetailResponse:
+    return await MasterDataService.get_target_unit_detail(
+        db,
+        target_unit_id,
+        include_deleted=include_deleted,
+    )
+
+
+@admin_master_router.post(
+    "/target-units",
+    response_model=AdminTargetUnitMutationResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Tambah data master unit tujuan baru",
+    responses=_ADMIN_ERROR_RESPONSES,
+)
+async def admin_create_target_unit(
+    actor_ctx: ManageTargetUnitAuth,
+    _csrf: CsrfProtection,
+    payload: TargetUnitCreateRequest,
+    db: DatabaseSession,
+) -> AdminTargetUnitMutationResponse:
+    return await MasterDataService.create_target_unit(
+        db,
+        actor_id=actor_ctx.user.id,
+        payload=payload,
+    )
+
+
+@admin_master_router.patch(
+    "/target-units/{target_unit_id}",
+    response_model=AdminTargetUnitMutationResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Perbarui atau nonaktifkan/aktifkan data master unit tujuan",
+    responses=_ADMIN_ERROR_RESPONSES,
+)
+async def admin_update_target_unit(
+    actor_ctx: ManageTargetUnitAuth,
+    _csrf: CsrfProtection,
+    payload: TargetUnitUpdateRequest,
+    db: DatabaseSession,
+    target_unit_id: int = Path(..., ge=1),
+) -> AdminTargetUnitMutationResponse:
+    return await MasterDataService.update_target_unit(
+        db,
+        actor_id=actor_ctx.user.id,
+        target_unit_id=target_unit_id,
+        payload=payload,
+    )
+
+
+@admin_master_router.delete(
+    "/target-units/{target_unit_id}",
+    response_model=AdminTargetUnitMutationResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Arsipkan (soft delete) data master unit tujuan yang belum direferensikan",
+    responses=_ADMIN_ERROR_RESPONSES,
+)
+async def admin_delete_target_unit(
+    actor_ctx: ManageTargetUnitAuth,
+    _csrf: CsrfProtection,
+    db: DatabaseSession,
+    target_unit_id: int = Path(..., ge=1),
+) -> AdminTargetUnitMutationResponse:
+    return await MasterDataService.delete_target_unit(
+        db,
+        actor_id=actor_ctx.user.id,
+        target_unit_id=target_unit_id,
+    )
+
+
 router.include_router(public_meta_router)
+router.include_router(internal_meta_router)
 router.include_router(admin_master_router)

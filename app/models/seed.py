@@ -13,7 +13,11 @@ from app.core.logging import get_logger, setup_logging
 from app.core.security import hash_password
 import app.models.session as db_session
 from app.modules.aspirations.models import Kategori
-from app.modules.classification.ml.constants import CANONICAL_CATEGORIES
+from app.modules.classification.ml.constants import (
+    CANONICAL_CATEGORIES,
+    CANONICAL_TARGET_UNIT_SPECS,
+)
+from app.modules.master.models import UnitTujuan
 from app.modules.rbac.models import Permission, Role, RolePermission
 from app.modules.rbac.policies import (
     DEFAULT_ROLE_PERMISSION_MATRIX,
@@ -92,6 +96,8 @@ class SeedResult:
     permissions_skipped: int = 0
     role_permissions_created: int = 0
     role_permissions_skipped: int = 0
+    target_units_created: int = 0
+    target_units_skipped: int = 0
 
 
 # Canonical 9 categories aligned with final Linear SVM + TF-IDF dataset & artifact
@@ -246,6 +252,36 @@ async def seed_categories(
                 deskripsi=spec.deskripsi,
                 target_sla_hari=spec.target_sla_hari,
                 is_active=spec.is_active,
+            )
+        )
+        created += 1
+
+    return created, skipped
+
+
+async def seed_target_units(session: AsyncSession) -> tuple[int, int]:
+    """Idempotently ensure the 13 verified canonical ML target units exist in `unit_tujuan`."""
+    codes = [kode for kode, _nama in CANONICAL_TARGET_UNIT_SPECS]
+    existing_rows = await session.execute(
+        select(UnitTujuan).where(UnitTujuan.kode.in_(codes))
+    )
+    existing_by_kode = {row.kode: row for row in existing_rows.scalars().all()}
+
+    created = 0
+    skipped = 0
+    for kode, nama in CANONICAL_TARGET_UNIT_SPECS:
+        existing_row = existing_by_kode.get(kode)
+        if existing_row is not None:
+            if existing_row.ml_class_label is None:
+                existing_row.ml_class_label = nama
+            skipped += 1
+            continue
+        session.add(
+            UnitTujuan(
+                kode=kode,
+                nama=nama,
+                ml_class_label=nama,
+                is_active=True,
             )
         )
         created += 1
@@ -418,6 +454,7 @@ async def _execute_seed(
         rp_skipped,
     ) = await seed_rbac_policies(session)
     cat_created, cat_skipped = await seed_categories(session, categories=categories)
+    unit_created, unit_skipped = await seed_target_units(session)
     users_created, users_skipped, profiles_created, profiles_skipped = await seed_test_users(
         session,
         specs=user_specs,
@@ -435,6 +472,8 @@ async def _execute_seed(
         permissions_skipped=perms_skipped,
         role_permissions_created=rp_created,
         role_permissions_skipped=rp_skipped,
+        target_units_created=unit_created,
+        target_units_skipped=unit_skipped,
     )
 
 

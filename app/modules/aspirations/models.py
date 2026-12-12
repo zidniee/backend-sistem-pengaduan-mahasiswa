@@ -29,7 +29,7 @@ from app.models.base import (
 if TYPE_CHECKING:
     from app.modules.advocacy.models import AudiensiAspirasi, RekomendasiIsu
     from app.modules.classification.models import PrediksiML, RiwayatValidasiKlasifikasi
-    from app.modules.master.models import Fakultas, LokasiKejadian, ProgramStudi
+    from app.modules.master.models import Fakultas, LokasiKejadian, ProgramStudi, UnitTujuan
     from app.modules.users.models import Pengguna
     from app.modules.workflow.models import RiwayatPenugasan, RiwayatStatus
 
@@ -135,6 +135,7 @@ class Aspirasi(Base, TimestampMixin, SoftDeleteMixin):
         Index("idx_aspirasi_kode_akses_exp", "kode_akses_expires_at"),
         Index("idx_aspirasi_lokasi", "lokasi_id"),
         Index("idx_aspirasi_fakultas_prodi", "fakultas_id", "program_studi_id"),
+        Index("idx_aspirasi_unit_tujuan", "unit_tujuan_id"),
         MYSQL_TABLE_OPTS,
     )
 
@@ -215,6 +216,11 @@ class Aspirasi(Base, TimestampMixin, SoftDeleteMixin):
         ForeignKey("kategori.id", name="fk_aspirasi_kategori", ondelete="RESTRICT", onupdate="CASCADE"),
         nullable=True,
     )
+    unit_tujuan_id: Mapped[Optional[int]] = mapped_column(
+        INTEGER(unsigned=True),
+        ForeignKey("unit_tujuan.id", name="fk_aspirasi_unit_tujuan", ondelete="RESTRICT", onupdate="CASCADE"),
+        nullable=True,
+    )
     unit_tujuan: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
     komisi_pengawal: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
 
@@ -291,6 +297,10 @@ class Aspirasi(Base, TimestampMixin, SoftDeleteMixin):
     )
     lokasi: Mapped[Optional["LokasiKejadian"]] = relationship(
         "LokasiKejadian",
+        back_populates="aspirasi_list",
+    )
+    unit_tujuan_ref: Mapped[Optional["UnitTujuan"]] = relationship(
+        "UnitTujuan",
         back_populates="aspirasi_list",
     )
     pelapor: Mapped[Optional["Pengguna"]] = relationship(

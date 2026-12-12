@@ -16,6 +16,7 @@ from sqlalchemy import (
     union_all,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.modules.advocacy.models import (
     AgendaParlemen,
@@ -42,7 +43,12 @@ from app.modules.classification.models import (
     StatusInferensiML,
     StatusValidasiML,
 )
-from app.modules.master.models import Fakultas, LokasiKejadian
+from app.modules.master.models import Fakultas, LokasiKejadian, UnitTujuan
+from app.modules.master.query_helpers import (
+    TargetUnitFilterSpec,
+    build_target_unit_condition,
+    build_target_unit_grouping,
+)
 from app.modules.reports.schemas import (
     ActivityTypeFilter,
     ReportType,
@@ -113,6 +119,17 @@ class ReportsRepository:
             ),
         )
 
+    @staticmethod
+    def _unit_spec(ctx: ResolvedReportContext) -> Optional[TargetUnitFilterSpec]:
+        if ctx.unit_tujuan is None:
+            return None
+        names = ctx.unit_tujuan_match_names or (ctx.unit_tujuan.strip().lower(),)
+        return TargetUnitFilterSpec(
+            unit_tujuan_id=ctx.unit_tujuan_id,
+            label=ctx.unit_tujuan,
+            match_names=names,
+        )
+
     @classmethod
     def _aspirasi_conditions(
         cls,
@@ -136,8 +153,15 @@ class ReportsRepository:
             conditions.append(Aspirasi.kategori_id == ctx.kategori_id)
         if ctx.urgensi is not None:
             conditions.append(Aspirasi.urgensi == UrgensiAspirasi(ctx.urgensi))
-        if ctx.unit_tujuan is not None:
-            conditions.append(Aspirasi.unit_tujuan == ctx.unit_tujuan)
+        unit_spec = cls._unit_spec(ctx)
+        if unit_spec is not None:
+            unit_cond = build_target_unit_condition(
+                Aspirasi.unit_tujuan_id,
+                Aspirasi.unit_tujuan,
+                unit_spec,
+            )
+            if unit_cond is not None:
+                conditions.append(unit_cond)
         if ctx.status is not None:
             conditions.append(Aspirasi.status == StatusAspirasi(ctx.status))
         if ctx.status_verifikasi is not None:
@@ -303,12 +327,17 @@ class ReportsRepository:
             )
         ).mappings().all()
 
-        unit_label = func.coalesce(Aspirasi.unit_tujuan, "Belum Ditentukan").label("label")
+        unit_label, unit_group_cols = build_target_unit_grouping(
+            Aspirasi.unit_tujuan_id,
+            Aspirasi.unit_tujuan,
+        )
         unit_rows = (
             await session.execute(
-                select(unit_label, func.count(Aspirasi.id).label("total"))
+                select(unit_label.label("label"), func.count(Aspirasi.id).label("total"))
+                .select_from(Aspirasi)
+                .outerjoin(UnitTujuan, Aspirasi.unit_tujuan_id == UnitTujuan.id)
                 .where(*conds)
-                .group_by(unit_label)
+                .group_by(*unit_group_cols)
                 .order_by(func.count(Aspirasi.id).desc(), unit_label.asc())
             )
         ).mappings().all()
@@ -579,12 +608,17 @@ class ReportsRepository:
             )
         ).mappings().all()
 
-        unit_label = func.coalesce(Aspirasi.unit_tujuan, "Belum Ditentukan").label("label")
+        unit_label, unit_group_cols = build_target_unit_grouping(
+            Aspirasi.unit_tujuan_id,
+            Aspirasi.unit_tujuan,
+        )
         unit_rows = (
             await session.execute(
-                select(unit_label, func.count(Aspirasi.id).label("total"))
+                select(unit_label.label("label"), func.count(Aspirasi.id).label("total"))
+                .select_from(Aspirasi)
+                .outerjoin(UnitTujuan, Aspirasi.unit_tujuan_id == UnitTujuan.id)
                 .where(*conds)
-                .group_by(unit_label)
+                .group_by(*unit_group_cols)
                 .order_by(func.count(Aspirasi.id).desc(), unit_label.asc())
             )
         ).mappings().all()
@@ -917,8 +951,15 @@ class ReportsRepository:
             conds.append(RekomendasiIsu.kategori_id == ctx.kategori_id)
         if ctx.urgensi is not None:
             conds.append(RekomendasiIsu.urgensi == UrgensiAspirasi(ctx.urgensi))
-        if ctx.unit_tujuan is not None:
-            conds.append(RekomendasiIsu.unit_tujuan == ctx.unit_tujuan)
+        unit_spec = cls._unit_spec(ctx)
+        if unit_spec is not None:
+            unit_cond = build_target_unit_condition(
+                RekomendasiIsu.unit_tujuan_id,
+                RekomendasiIsu.unit_tujuan,
+                unit_spec,
+            )
+            if unit_cond is not None:
+                conds.append(unit_cond)
         if ctx.recommendation_status is not None:
             conds.append(RekomendasiIsu.status == StatusRekomendasiIsu(ctx.recommendation_status))
         return conds
@@ -975,12 +1016,17 @@ class ReportsRepository:
             )
         ).mappings().first()
 
-        unit_label = func.coalesce(Aspirasi.unit_tujuan, "Belum Ditentukan").label("unit_nama")
+        unit_label, unit_group_cols = build_target_unit_grouping(
+            Aspirasi.unit_tujuan_id,
+            Aspirasi.unit_tujuan,
+        )
         dom_unit = (
             await session.execute(
-                select(unit_label, func.count(Aspirasi.id).label("cnt"))
+                select(unit_label.label("unit_nama"), func.count(Aspirasi.id).label("cnt"))
+                .select_from(Aspirasi)
+                .outerjoin(UnitTujuan, Aspirasi.unit_tujuan_id == UnitTujuan.id)
                 .where(*asp_conds)
-                .group_by(unit_label)
+                .group_by(*unit_group_cols)
                 .order_by(func.count(Aspirasi.id).desc(), unit_label.asc())
                 .limit(1)
             )
@@ -1052,12 +1098,17 @@ class ReportsRepository:
             )
         ).mappings().all()
 
-        unit_label = func.coalesce(Aspirasi.unit_tujuan, "Belum Ditentukan").label("label")
+        unit_label, unit_group_cols = build_target_unit_grouping(
+            Aspirasi.unit_tujuan_id,
+            Aspirasi.unit_tujuan,
+        )
         unit_rows = (
             await session.execute(
-                select(unit_label, func.count(Aspirasi.id).label("total"))
+                select(unit_label.label("label"), func.count(Aspirasi.id).label("total"))
+                .select_from(Aspirasi)
+                .outerjoin(UnitTujuan, Aspirasi.unit_tujuan_id == UnitTujuan.id)
                 .where(*asp_conds)
-                .group_by(unit_label)
+                .group_by(*unit_group_cols)
                 .order_by(func.count(Aspirasi.id).desc(), unit_label.asc())
             )
         ).mappings().all()
@@ -1130,29 +1181,53 @@ class ReportsRepository:
             start_utc=ctx.period_start_utc,
             end_utc=ctx.period_end_utc,
         )
-        # Aggregate aspiration volume per (kategori_id, unit_tujuan, urgensi)
+        unit_rec_alias = aliased(UnitTujuan)
+        rec_unit_label_expr = func.coalesce(
+            unit_rec_alias.nama,
+            RekomendasiIsu.unit_tujuan,
+            "Belum Ditentukan",
+        )
+        asp_unit_label_expr, asp_unit_group_cols = build_target_unit_grouping(
+            Aspirasi.unit_tujuan_id,
+            Aspirasi.unit_tujuan,
+        )
+
+        # Aggregate aspiration volume per (kategori_id, unit_id/legacy, urgensi) using relational unit_tujuan_id
+        asp_legacy_unit_expr = case(
+            (Aspirasi.unit_tujuan_id.is_(None), func.coalesce(Aspirasi.unit_tujuan, "Belum Ditentukan")),
+            else_=None,
+        )
+        rec_legacy_unit_expr = case(
+            (
+                RekomendasiIsu.unit_tujuan_id.is_(None),
+                func.coalesce(RekomendasiIsu.unit_tujuan, "Belum Ditentukan"),
+            ),
+            else_=None,
+        )
         asp_counts_subq = (
             select(
                 Aspirasi.kategori_id.label("agg_kat_id"),
-                Aspirasi.unit_tujuan.label("agg_unit"),
+                Aspirasi.unit_tujuan_id.label("agg_unit_id"),
+                asp_legacy_unit_expr.label("agg_legacy_unit"),
                 Aspirasi.urgensi.label("agg_urgensi"),
                 func.count(Aspirasi.id).label("jumlah_aspirasi"),
             )
             .where(*asp_conds)
-            .group_by(Aspirasi.kategori_id, Aspirasi.unit_tujuan, Aspirasi.urgensi)
+            .group_by(
+                Aspirasi.kategori_id,
+                Aspirasi.unit_tujuan_id,
+                asp_legacy_unit_expr,
+                Aspirasi.urgensi,
+            )
             .subquery("asp_issue_counts")
         )
-        # Union recommendation rows + clustered aspiration issue rows via RekomendasiIsu left join or aspiration-first?
-        # Requirement §4D: Kategori isu, Jumlah aspirasi terkait, Tingkat urgensi, Unit tujuan, Cakupan kampus, Rekomendasi isu, Status rekomendasi.
-        # Filter if `recommendation_status` is set: anchor on RekomendasiIsu! Otherwise left-join RekomendasiIsu to aspiration clusters, OR list recommendations alongside unaddressed clusters.
-        # Keeping it SQL-clean and compatible with MySQL `ONLY_FULL_GROUP_BY`:
         if ctx.recommendation_status is not None:
             return (
                 select(
                     Kategori.nama.label("kategori_nama"),
                     func.coalesce(asp_counts_subq.c.jumlah_aspirasi, 0).label("jumlah_aspirasi"),
                     RekomendasiIsu.urgensi.label("urgensi"),
-                    RekomendasiIsu.unit_tujuan.label("unit_tujuan"),
+                    rec_unit_label_expr.label("unit_tujuan"),
                     RekomendasiIsu.cakupan_kampus.label("cakupan_kampus"),
                     RekomendasiIsu.kode.label("kode_rekomendasi"),
                     RekomendasiIsu.judul.label("judul_rekomendasi"),
@@ -1160,11 +1235,19 @@ class ReportsRepository:
                 )
                 .select_from(RekomendasiIsu)
                 .join(Kategori, RekomendasiIsu.kategori_id == Kategori.id)
+                .outerjoin(unit_rec_alias, RekomendasiIsu.unit_tujuan_id == unit_rec_alias.id)
                 .outerjoin(
                     asp_counts_subq,
                     and_(
                         RekomendasiIsu.kategori_id == asp_counts_subq.c.agg_kat_id,
-                        RekomendasiIsu.unit_tujuan == asp_counts_subq.c.agg_unit,
+                        or_(
+                            RekomendasiIsu.unit_tujuan_id == asp_counts_subq.c.agg_unit_id,
+                            and_(
+                                RekomendasiIsu.unit_tujuan_id.is_(None),
+                                asp_counts_subq.c.agg_unit_id.is_(None),
+                                rec_legacy_unit_expr == asp_counts_subq.c.agg_legacy_unit,
+                            ),
+                        ),
                         RekomendasiIsu.urgensi == asp_counts_subq.c.agg_urgensi,
                     ),
                 )
@@ -1175,7 +1258,8 @@ class ReportsRepository:
         rec_subq = (
             select(
                 RekomendasiIsu.kategori_id.label("rec_kat_id"),
-                RekomendasiIsu.unit_tujuan.label("rec_unit"),
+                RekomendasiIsu.unit_tujuan_id.label("rec_unit_id"),
+                rec_legacy_unit_expr.label("rec_legacy_unit"),
                 RekomendasiIsu.urgensi.label("rec_urgensi"),
                 func.max(RekomendasiIsu.kode).label("kode_rekomendasi"),
                 func.max(RekomendasiIsu.judul).label("judul_rekomendasi"),
@@ -1185,7 +1269,8 @@ class ReportsRepository:
             .where(*rec_conds)
             .group_by(
                 RekomendasiIsu.kategori_id,
-                RekomendasiIsu.unit_tujuan,
+                RekomendasiIsu.unit_tujuan_id,
+                rec_legacy_unit_expr,
                 RekomendasiIsu.urgensi,
             )
             .subquery("rec_cluster_map")
@@ -1206,7 +1291,7 @@ class ReportsRepository:
                 func.coalesce(Kategori.nama, "Belum Dikategorikan").label("kategori_nama"),
                 func.count(Aspirasi.id).label("jumlah_aspirasi"),
                 Aspirasi.urgensi.label("urgensi"),
-                func.coalesce(Aspirasi.unit_tujuan, "Belum Ditentukan").label("unit_tujuan"),
+                asp_unit_label_expr.label("unit_tujuan"),
                 campus_expr,
                 rec_subq.c.kode_rekomendasi.label("kode_rekomendasi"),
                 rec_subq.c.judul_rekomendasi.label("judul_rekomendasi"),
@@ -1214,13 +1299,21 @@ class ReportsRepository:
             )
             .select_from(Aspirasi)
             .outerjoin(Kategori, Aspirasi.kategori_id == Kategori.id)
+            .outerjoin(UnitTujuan, Aspirasi.unit_tujuan_id == UnitTujuan.id)
             .outerjoin(Fakultas, Aspirasi.fakultas_id == Fakultas.id)
             .outerjoin(LokasiKejadian, Aspirasi.lokasi_id == LokasiKejadian.id)
             .outerjoin(
                 rec_subq,
                 and_(
                     Aspirasi.kategori_id == rec_subq.c.rec_kat_id,
-                    Aspirasi.unit_tujuan == rec_subq.c.rec_unit,
+                    or_(
+                        Aspirasi.unit_tujuan_id == rec_subq.c.rec_unit_id,
+                        and_(
+                            Aspirasi.unit_tujuan_id.is_(None),
+                            rec_subq.c.rec_unit_id.is_(None),
+                            asp_legacy_unit_expr == rec_subq.c.rec_legacy_unit,
+                        ),
+                    ),
                     Aspirasi.urgensi == rec_subq.c.rec_urgensi,
                 ),
             )
@@ -1229,7 +1322,7 @@ class ReportsRepository:
                 Aspirasi.kategori_id,
                 Kategori.nama,
                 Aspirasi.urgensi,
-                Aspirasi.unit_tujuan,
+                *asp_unit_group_cols,
                 rec_subq.c.cakupan_kampus,
                 rec_subq.c.kode_rekomendasi,
                 rec_subq.c.judul_rekomendasi,
@@ -1255,8 +1348,15 @@ class ReportsRepository:
             conds.append(Audiensi.tanggal >= naive_utc(start_utc).date())
         if end_utc is not None:
             conds.append(Audiensi.tanggal <= naive_utc(end_utc).date())
-        if ctx.unit_tujuan is not None:
-            conds.append(Audiensi.unit_tujuan == ctx.unit_tujuan)
+        unit_spec = cls._unit_spec(ctx)
+        if unit_spec is not None:
+            unit_cond = build_target_unit_condition(
+                Audiensi.unit_tujuan_id,
+                Audiensi.unit_tujuan,
+                unit_spec,
+            )
+            if unit_cond is not None:
+                conds.append(unit_cond)
         if ctx.status is not None and ctx.status in {m.value for m in StatusAudiensi}:
             conds.append(Audiensi.status == StatusAudiensi(ctx.status))
         elif ctx.status is not None:
@@ -1277,8 +1377,9 @@ class ReportsRepository:
             conds.append(AgendaParlemen.tanggal >= naive_utc(start_utc).date())
         if end_utc is not None:
             conds.append(AgendaParlemen.tanggal <= naive_utc(end_utc).date())
-        if ctx.unit_tujuan is not None:
-            conds.append(AgendaParlemen.penyelenggara == ctx.unit_tujuan)
+        unit_spec = cls._unit_spec(ctx)
+        if unit_spec is not None:
+            conds.append(func.lower(AgendaParlemen.penyelenggara).in_(unit_spec.match_names))
         if ctx.status is not None and ctx.status in {m.value for m in StatusAgendaParlemen}:
             conds.append(AgendaParlemen.status == StatusAgendaParlemen(ctx.status))
         elif ctx.status is not None:

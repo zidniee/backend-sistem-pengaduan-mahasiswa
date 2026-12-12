@@ -596,7 +596,7 @@ Dijalankan manual via `python -m app.models.seed` pada lingkungan `{"development
    - **`fakultas`** (`DECIDED` mekanisme · `PROPOSED` skema): `id`, `nama` (`UNIQUE`), `kode?`, `is_active`, timestamps/soft-delete.
    - **`program_studi`** (`DECIDED` mekanisme · `PROPOSED` skema): `id`, `fakultas_id` (`FK -> fakultas.id NOT NULL`), `nama`, `jenjang?`, `is_active`, timestamps/soft-delete.
    - **`lokasi_kejadian`** (`DECIDED` mekanisme 3 pilihan · `PROPOSED` skema): `id`, `nama_gedung`, `lantai`, `is_active`, timestamps/soft-delete *(menggantikan kebutuhan master `kampus` yang dihapus)*.
-   - **`unit_tujuan`** (`PROPOSED` master): `id`, `nama` (`UNIQUE`), `deskripsi?`, `is_active`, timestamps/soft-delete.
+   - **`unit_tujuan`** (`DECIDED` — Phase 8.2.1 / revisi `1a2b3c4d5e09` & remediasi `AUD-82-01`): `id`, `kode` (`UNIQUE` non-reuse), `nama` (`UNIQUE` non-reuse), `deskripsi?`, `ml_class_label?` (`UNIQUE`, *frozen* ke 13 kelas canonical ML; unit baru non-ML bernilai `NULL`), `is_active`, timestamps/soft-delete; terhubung via FK opsional `unit_tujuan_id` pada `aspirasi`, `audiensi`, `rekomendasi_isu`, `prediksi_ml` (`prediksi_unit_tujuan_id`), dan `riwayat_validasi_klasifikasi` (`awal_unit_tujuan_id`, `final_unit_tujuan_id`) dengan kolom string tetap berfungsi sebagai *historical snapshot*. Daftar baca operasional tersedia eksklusif via `GET /api/v1/dashboard/meta/target-units` (`require_any_permission` atas izin operasional terkait), terpisah dari 4 endpoint metadata publik `/api/v1/meta/*`.
 2. **Perubahan Kolom Target pada Tabel `aspirasi` (`PROPOSED` Skema Tahap 3):**
    - `kategori_id`: diubah menjadi **`NULLABLE`** (mahasiswa tidak memilih kategori + *graceful degradation* ML).
    - `lokasi_id` (`FK -> lokasi_kejadian.id NULL`) & `lokasi_lainnya` (`VARCHAR(200) NULL`): 3 pilihan lokasi yang saling eksklusif.
@@ -607,7 +607,7 @@ Dijalankan manual via `python -m app.models.seed` pada lingkungan `{"development
    - `ip_pengirim_hash` (`CHAR(64) NULL`, indexed `(ip_pengirim_hash, created_at)`): `HMAC-SHA256`, retensi **30 hari** lalu di-null-kan berkala oleh *cleanup job*.
 3. **Profil Identitas Mahasiswa & Peran `super_admin` (`PROPOSED` Skema Tahap 3):**
    - Penyimpanan atribut identitas mahasiswa (`fakultas_id`, `program_studi_id`, `nomor_whatsapp`) pada akun/profil mahasiswa untuk mendukung **auto-fill** pada Model 3 (*Non-Anonim Dengan Login*).
-   - Penambahan role ke-4 **`super_admin`** pada `PeranPengguna`, `roles`, dan `role_permissions` (memegang hak `user.manage` dengan pemisahan tugas dari operasional Komisi I; tidak otomatis menjadi pengelola master data formulir aspirasi dan rincian tugas tambahannya tetap `OPEN`), sementara 4 permission granular master data formulir (`master.{fakultas,prodi,lokasi,kategori}.manage`) diberikan kepada **Ketua Komisi I (`koordinator`)**.
+   - Penambahan role ke-4 **`super_admin`** pada `PeranPengguna`, `roles`, dan `role_permissions` (memegang hak `user.manage` dengan pemisahan tugas dari operasional Komisi I; tidak otomatis menjadi pengelola master data formulir aspirasi dan rincian tugas tambahannya tetap `OPEN`), sementara 5 permission granular master data formulir (`master.{fakultas,prodi,lokasi,kategori,unit_tujuan}.manage`) diberikan eksklusif kepada **Ketua Komisi I (`koordinator`)** (`17` permission aktif total).
 
 ---
 

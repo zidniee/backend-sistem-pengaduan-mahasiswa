@@ -22,6 +22,7 @@ class PermissionCode(str, enum.Enum):
     MASTER_PRODI_MANAGE = "master.prodi.manage"
     MASTER_LOKASI_MANAGE = "master.lokasi.manage"
     MASTER_KATEGORI_MANAGE = "master.kategori.manage"
+    MASTER_UNIT_TUJUAN_MANAGE = "master.unit_tujuan.manage"
 
 
 def normalize_permission_code(permission: Union[PermissionCode, str]) -> str:

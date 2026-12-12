@@ -242,14 +242,11 @@ def test_end_to_end_final_pipeline_submit_hitl_correction_and_case_promotion(
             # 0. Verify startup loaded the real experiment pipeline
             assert default_model_registry.state == ModelLoadState.READY
 
-            # Verify canonical 13 target units endpoint
-            r_units = client.get("/api/v1/meta/target-units")
-            assert r_units.status_code == 200
-            unit_names = [u["nama"] for u in r_units.json()["target_units"]]
-            assert tuple(unit_names) == CANONICAL_TARGET_UNITS
-            assert len(unit_names) == 13
+            # Verify legacy public target-units route removed (404) & internal route requires auth (401)
+            assert client.get("/api/v1/meta/target-units").status_code == 404
+            assert client.get("/api/v1/dashboard/meta/target-units").status_code == 401
 
-            # Verify canonical 9 categories endpoint
+            # Verify canonical 9 categories public endpoint
             r_cats = client.get("/api/v1/meta/categories")
             assert r_cats.status_code == 200
             cats = r_cats.json()["categories"]
@@ -274,13 +271,19 @@ def test_end_to_end_final_pipeline_submit_hitl_correction_and_case_promotion(
             assert sub_body["ml_status"] == "berhasil"
             asp_id = sub_body["id"]
 
-            # 2. Koordinator inspects classification overview
+            # 2. Koordinator inspects classification overview & internal target-units endpoint
             csrf = _login_and_csrf(
                 client,
                 settings.SEED_COORDINATOR_EMAIL,
                 settings.SEED_COORDINATOR_PASSWORD,
             )
             headers = _csrf_headers(csrf)
+
+            r_units = client.get("/api/v1/dashboard/meta/target-units")
+            assert r_units.status_code == 200
+            unit_names = [u["nama"] for u in r_units.json()["target_units"]]
+            assert tuple(unit_names) == CANONICAL_TARGET_UNITS
+            assert len(unit_names) == 13
 
             r_cls = client.get(f"/api/v1/dashboard/aspirations/{asp_id}/classification")
             assert r_cls.status_code == 200, r_cls.text

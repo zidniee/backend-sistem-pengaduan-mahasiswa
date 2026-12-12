@@ -39,6 +39,11 @@ from app.modules.classification.models import (
 from app.modules.classification.ml.pipeline import ModelRegistry, default_model_registry
 from app.modules.classification.ml.predictor import PredictionOutcome
 from app.modules.classification.repositories.classification_repository import ClassificationRepository
+from app.modules.master.models import UnitTujuan
+from app.modules.master.query_helpers import (
+    TargetUnitFilterSpec,
+    build_target_unit_filter_spec,
+)
 from app.modules.classification.api.schemas import (
     ClassificationActorSummary,
     ClassificationOverviewResponse,
@@ -96,6 +101,7 @@ class ClassificationService:
                 row.prediksi_kategori.nama if row.prediksi_kategori is not None else None
             ),
             prediksi_urgensi=row.prediksi_urgensi.value if row.prediksi_urgensi is not None else None,
+            prediksi_unit_tujuan_id=row.prediksi_unit_tujuan_id,
             prediksi_unit_tujuan=row.prediksi_unit_tujuan,
             prob_kategori=float(row.prob_kategori) if row.prob_kategori is not None else None,
             prob_urgensi=float(row.prob_urgensi) if row.prob_urgensi is not None else None,
@@ -129,10 +135,12 @@ class ClassificationService:
             awal_kategori_id=row.awal_kategori_id,
             awal_kategori_nama=row.awal_kategori.nama if row.awal_kategori is not None else None,
             awal_urgensi=row.awal_urgensi.value if row.awal_urgensi is not None else None,
+            awal_unit_tujuan_id=row.awal_unit_tujuan_id,
             awal_unit_tujuan=row.awal_unit_tujuan,
             final_kategori_id=row.final_kategori_id,
             final_kategori_nama=row.final_kategori.nama if row.final_kategori is not None else None,
             final_urgensi=row.final_urgensi.value,
+            final_unit_tujuan_id=row.final_unit_tujuan_id,
             final_unit_tujuan=row.final_unit_tujuan,
             catatan=row.catatan,
             validator=cls.serialize_actor(row.pengguna),
@@ -159,6 +167,7 @@ class ClassificationService:
             kategori_id=aspiration.kategori_id,
             kategori_nama=aspiration.kategori.nama if aspiration.kategori is not None else None,
             urgensi=aspiration.urgensi.value,
+            unit_tujuan_id=aspiration.unit_tujuan_id,
             unit_tujuan=aspiration.unit_tujuan,
             is_human_validated=len(active_validations) > 0,
             last_validated_at=last_validated_at,
@@ -230,20 +239,37 @@ class ClassificationService:
 
         resolved_urgency = outcome.urgensi
         unit_enabled = bool(settings.ML_ENABLE_TARGET_UNIT)
-        resolved_unit = outcome.unit_tujuan if unit_enabled else None
+        raw_unit_label = (
+            outcome.unit_tujuan.strip()
+            if (unit_enabled and outcome.unit_tujuan and outcome.unit_tujuan.strip())
+            else None
+        )
+        resolved_unit_id: Optional[int] = None
+        unit_error_marker: Optional[str] = None
+        if raw_unit_label is not None:
+            matched_unit, unit_error_marker = await ClassificationRepository.resolve_target_unit_for_ml(
+                session,
+                raw_unit_label,
+            )
+            if matched_unit is not None:
+                resolved_unit_id = matched_unit.id
 
         prob_kategori = outcome.prob_kategori if resolved_category_id is not None else None
         prob_urgensi = outcome.prob_urgensi if resolved_urgency is not None else None
-        prob_unit_tujuan = outcome.prob_unit_tujuan if (unit_enabled and resolved_unit is not None) else None
+        prob_unit_tujuan = outcome.prob_unit_tujuan if raw_unit_label is not None else None
 
-        if resolved_category_id is None and resolved_urgency is None and resolved_unit is None:
-            error_code = (
-                "UNMAPPED_PREDICTED_CATEGORY" if category_unmapped else "NO_DISCRETE_PREDICTION_PRODUCED"
-            )
+        error_markers: list[str] = []
+        if category_unmapped:
+            error_markers.append("CATEGORY_LABEL_UNMAPPED")
+        if unit_error_marker:
+            error_markers.append(unit_error_marker)
+
+        if resolved_category_id is None and resolved_urgency is None and raw_unit_label is None:
             return PrediksiML(
                 aspirasi_id=aspiration_id,
                 prediksi_kategori_id=None,
                 prediksi_urgensi=None,
+                prediksi_unit_tujuan_id=None,
                 prediksi_unit_tujuan=None,
                 prob_kategori=None,
                 prob_urgensi=None,
@@ -251,21 +277,24 @@ class ClassificationService:
                 status_inferensi=StatusInferensiML.GAGAL,
                 status_validasi=StatusValidasiML.PENDING,
                 model_version=outcome.model_version,
-                pesan_error_ringkas=error_code,
+                pesan_error_ringkas=(
+                    "|".join(error_markers) if error_markers else "NO_DISCRETE_PREDICTION_PRODUCED"
+                ),
             )
 
         return PrediksiML(
             aspirasi_id=aspiration_id,
             prediksi_kategori_id=resolved_category_id,
             prediksi_urgensi=resolved_urgency,
-            prediksi_unit_tujuan=resolved_unit,
+            prediksi_unit_tujuan_id=resolved_unit_id,
+            prediksi_unit_tujuan=raw_unit_label,
             prob_kategori=prob_kategori,
             prob_urgensi=prob_urgensi,
             prob_unit_tujuan=prob_unit_tujuan,
             status_inferensi=StatusInferensiML.BERHASIL,
             status_validasi=StatusValidasiML.PENDING,
             model_version=outcome.model_version,
-            pesan_error_ringkas="CATEGORY_LABEL_UNMAPPED" if category_unmapped else None,
+            pesan_error_ringkas="|".join(error_markers) if error_markers else None,
         )
 
     # -----------------------------------------------------------------------
@@ -382,6 +411,64 @@ class ClassificationService:
         return canonical
 
     @classmethod
+    async def resolve_active_target_unit(
+        cls,
+        session: AsyncSession,
+        raw_unit: Optional[str],
+    ) -> Optional[UnitTujuan]:
+        """Resolve active DB target unit (`kode`, `nama`, or `ml_class_label`) for operational writes."""
+        if raw_unit is None:
+            return None
+        cleaned = raw_unit.strip()
+        if not cleaned:
+            return None
+        unit = await ClassificationRepository.resolve_active_target_unit_for_write(
+            session,
+            cleaned,
+        )
+        if unit is None:
+            raise ValidationException(
+                message="Unit tujuan tidak valid, tidak terdaftar, atau sedang nonaktif.",
+                code="INVALID_TARGET_UNIT",
+            )
+        return unit
+
+    @classmethod
+    async def resolve_filter_target_unit(
+        cls,
+        session: AsyncSession,
+        raw_unit: Optional[str],
+    ) -> Optional[UnitTujuan]:
+        """Resolve any DB target unit (active or inactive) for historical read filtering."""
+        if raw_unit is None:
+            return None
+        cleaned = raw_unit.strip()
+        if not cleaned or cleaned.lower() == "all":
+            return None
+        unit = await ClassificationRepository.resolve_target_unit_for_filter(
+            session,
+            cleaned,
+        )
+        if unit is None:
+            raise ValidationException(
+                message="Unit tujuan filter tidak dikenal.",
+                code="INVALID_TARGET_UNIT",
+            )
+        return unit
+
+    @classmethod
+    async def resolve_filter_target_unit_spec(
+        cls,
+        session: AsyncSession,
+        raw_unit: Optional[str],
+    ) -> Optional[TargetUnitFilterSpec]:
+        """Resolve filter target unit into `TargetUnitFilterSpec` (with legacy snapshot support)."""
+        unit = await cls.resolve_filter_target_unit(session, raw_unit)
+        if unit is None:
+            return None
+        return build_target_unit_filter_spec(unit, raw_unit)
+
+    @classmethod
     async def validate_classification(
         cls,
         session: AsyncSession,
@@ -419,12 +506,15 @@ class ClassificationService:
             )
 
         latest_pred = aspiration.latest_prediksi_ml
-        final_unit_tujuan: Optional[str] = None
+        selected_unit: Optional[UnitTujuan] = None
         if settings.ML_ENABLE_TARGET_UNIT and payload.final_unit_tujuan is not None:
-            final_unit_tujuan = cls.validate_target_unit_value(
+            selected_unit = await cls.resolve_active_target_unit(
+                session,
                 payload.final_unit_tujuan,
-                registry=registry,
             )
+
+        final_unit_tujuan_id: Optional[int] = None
+        final_unit_tujuan: Optional[str] = None
 
         if payload.keputusan == KeputusanValidasiML.APPROVED:
             if (
@@ -441,6 +531,41 @@ class ClassificationService:
                     code="NO_VALID_ML_PREDICTION_TO_APPROVE",
                 )
 
+            pred_unit_row: Optional[UnitTujuan] = None
+            if settings.ML_ENABLE_TARGET_UNIT:
+                if latest_pred.prediksi_unit_tujuan_id is not None:
+                    pred_unit_row = await ClassificationRepository.get_target_unit_by_id(
+                        session,
+                        latest_pred.prediksi_unit_tujuan_id,
+                        active_only=True,
+                    )
+                    if pred_unit_row is None:
+                        raise ConflictException(
+                            message=(
+                                "Unit tujuan hasil prediksi ML saat ini nonaktif atau telah diarsipkan. "
+                                "Gunakan keputusan 'corrected' untuk memilih unit tujuan aktif."
+                            ),
+                            code="PREDICTED_TARGET_UNIT_INACTIVE",
+                        )
+                elif latest_pred.prediksi_unit_tujuan is not None:
+                    is_inactive_marker = "TARGET_UNIT_INACTIVE" in (
+                        latest_pred.pesan_error_ringkas or ""
+                    )
+                    raise ConflictException(
+                        message=(
+                            "Unit tujuan hasil prediksi ML saat ini nonaktif atau telah diarsipkan. "
+                            "Gunakan keputusan 'corrected' untuk memilih unit tujuan aktif."
+                            if is_inactive_marker
+                            else "Label unit tujuan hasil prediksi ML belum terpetakan ke unit aktif. "
+                            "Gunakan keputusan 'corrected' untuk memilih unit tujuan aktif."
+                        ),
+                        code=(
+                            "PREDICTED_TARGET_UNIT_INACTIVE"
+                            if is_inactive_marker
+                            else "PREDICTED_TARGET_UNIT_UNRESOLVED"
+                        ),
+                    )
+
             if (
                 (
                     payload.final_kategori_id is not None
@@ -452,9 +577,9 @@ class ClassificationService:
                 )
                 or (
                     settings.ML_ENABLE_TARGET_UNIT
-                    and final_unit_tujuan is not None
-                    and latest_pred.prediksi_unit_tujuan is not None
-                    and final_unit_tujuan != latest_pred.prediksi_unit_tujuan
+                    and selected_unit is not None
+                    and pred_unit_row is not None
+                    and selected_unit.id != pred_unit_row.id
                 )
             ):
                 raise ValidationException(
@@ -467,9 +592,9 @@ class ClassificationService:
 
             final_kategori_id = latest_pred.prediksi_kategori_id
             final_urgensi = latest_pred.prediksi_urgensi
-            if settings.ML_ENABLE_TARGET_UNIT:
-                if final_unit_tujuan is None:
-                    final_unit_tujuan = latest_pred.prediksi_unit_tujuan
+            if settings.ML_ENABLE_TARGET_UNIT and pred_unit_row is not None:
+                final_unit_tujuan_id = pred_unit_row.id
+                final_unit_tujuan = pred_unit_row.nama
 
             active_cat = await ClassificationRepository.get_active_category_by_id(
                 session,
@@ -498,13 +623,30 @@ class ClassificationService:
                 )
             final_kategori_id = active_cat.id
             final_urgensi = payload.final_urgensi
-            if settings.ML_ENABLE_TARGET_UNIT and final_unit_tujuan is None:
-                final_unit_tujuan = (
-                    aspiration.unit_tujuan
-                    or (latest_pred.prediksi_unit_tujuan if latest_pred is not None else None)
-                )
+            if settings.ML_ENABLE_TARGET_UNIT:
+                if selected_unit is not None:
+                    final_unit_tujuan_id = selected_unit.id
+                    final_unit_tujuan = selected_unit.nama
+                elif aspiration.unit_tujuan_id is not None:
+                    existing_unit = await ClassificationRepository.get_target_unit_by_id(
+                        session,
+                        aspiration.unit_tujuan_id,
+                        active_only=True,
+                    )
+                    if existing_unit is not None:
+                        final_unit_tujuan_id = existing_unit.id
+                        final_unit_tujuan = existing_unit.nama
+                elif latest_pred is not None and latest_pred.prediksi_unit_tujuan_id is not None:
+                    pred_active = await ClassificationRepository.get_target_unit_by_id(
+                        session,
+                        latest_pred.prediksi_unit_tujuan_id,
+                        active_only=True,
+                    )
+                    if pred_active is not None:
+                        final_unit_tujuan_id = pred_active.id
+                        final_unit_tujuan = pred_active.nama
 
-        # 1. Append immutable HITL audit trail (never deletes or overwrites prior validations)
+        # 1. Append immutable HITL audit trail (never deletes or overwrites prior predictions)
         validation_row = RiwayatValidasiKlasifikasi(
             aspirasi_id=aspiration.id,
             prediksi_ml_id=latest_pred.id if latest_pred is not None else None,
@@ -513,9 +655,13 @@ class ClassificationService:
             sumber_mode=SumberModeML.MODEL,
             awal_kategori_id=latest_pred.prediksi_kategori_id if latest_pred is not None else None,
             awal_urgensi=latest_pred.prediksi_urgensi if latest_pred is not None else None,
+            awal_unit_tujuan_id=(
+                latest_pred.prediksi_unit_tujuan_id if latest_pred is not None else None
+            ),
             awal_unit_tujuan=latest_pred.prediksi_unit_tujuan if latest_pred is not None else None,
             final_kategori_id=final_kategori_id,
             final_urgensi=final_urgensi,
+            final_unit_tujuan_id=final_unit_tujuan_id,
             final_unit_tujuan=final_unit_tujuan,
             catatan=payload.catatan,
         )
@@ -525,6 +671,7 @@ class ClassificationService:
         aspiration.kategori_id = final_kategori_id
         aspiration.urgensi = final_urgensi
         if settings.ML_ENABLE_TARGET_UNIT:
+            aspiration.unit_tujuan_id = final_unit_tujuan_id
             aspiration.unit_tujuan = final_unit_tujuan
 
         # 3. Mark HITL review status on the latest prediction only (never mutate predicted targets/history)

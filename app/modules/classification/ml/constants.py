@@ -59,22 +59,26 @@ CANONICAL_CATEGORY_NAMES: Tuple[str, ...] = tuple(item[0] for item in CANONICAL_
 # Exact 4 urgency levels matching `UrgensiAspirasi` enum.
 CANONICAL_URGENCY_LABELS: Tuple[str, ...] = tuple(member.value for member in UrgensiAspirasi)
 
+CANONICAL_TARGET_UNIT_SPECS: Tuple[Tuple[str, str], ...] = (
+    ("DIR_AKADEMIK_ADMISI", "Direktorat Akademik dan Admisi"),
+    ("DIR_ASET_SARPRAS", "Direktorat Aset, Sarana, dan Prasarana"),
+    ("DIR_KEMAHASISWAAN", "Direktorat Kemahasiswaan dan Pengembangan Talenta Inovasi"),
+    ("DIR_KEUANGAN", "Direktorat Keuangan"),
+    ("DIR_PASCASARJANA", "Direktorat Pascasarjana"),
+    ("DIR_REPUTASI_UI", "Direktorat Reputasi, Kemitraan, dan Urusan Internasional"),
+    ("DIR_RISET_KI", "Direktorat Riset, Pengabdian kepada Masyarakat, Publikasi, dan Sentra KI"),
+    ("DIR_STI", "Direktorat Sistem dan Teknologi Informasi"),
+    ("LEMBAGA_MK_BAHASA", "Lembaga Pengembangan Mata Kuliah dan Layanan Bahasa"),
+    ("LEMBAGA_PIP", "Lembaga Pengembangan Pendidikan dan Inovasi Pembelajaran"),
+    ("LEMBAGA_PPA", "Lembaga Pengembangan Persyarikatan, Pengkaderan, dan Alumni"),
+    ("LEMBAGA_PAIK", "Lembaga Pengembangan Pondok, Al-Islam, dan Kemuhammadiyahan"),
+    ("SATGAS_PPKPT", "Satgas PPKPT"),
+)
+
 # Exact 13 target units from `ml/dataset/dataset_aspirasi_ums_full.csv`
 # and `ml/model_result/pipeline_aspirasi_ums.joblib` (Estimator 2).
-CANONICAL_TARGET_UNITS: Tuple[str, ...] = (
-    "Direktorat Akademik dan Admisi",
-    "Direktorat Aset, Sarana, dan Prasarana",
-    "Direktorat Kemahasiswaan dan Pengembangan Talenta Inovasi",
-    "Direktorat Keuangan",
-    "Direktorat Pascasarjana",
-    "Direktorat Reputasi, Kemitraan, dan Urusan Internasional",
-    "Direktorat Riset, Pengabdian kepada Masyarakat, Publikasi, dan Sentra KI",
-    "Direktorat Sistem dan Teknologi Informasi",
-    "Lembaga Pengembangan Mata Kuliah dan Layanan Bahasa",
-    "Lembaga Pengembangan Pendidikan dan Inovasi Pembelajaran",
-    "Lembaga Pengembangan Persyarikatan, Pengkaderan, dan Alumni",
-    "Lembaga Pengembangan Pondok, Al-Islam, dan Kemuhammadiyahan",
-    "Satgas PPKPT",
+CANONICAL_TARGET_UNITS: Tuple[str, ...] = tuple(
+    nama for _kode, nama in CANONICAL_TARGET_UNIT_SPECS
 )
 
 CANONICAL_TARGET_UNIT_SET: frozenset[str] = frozenset(CANONICAL_TARGET_UNITS)

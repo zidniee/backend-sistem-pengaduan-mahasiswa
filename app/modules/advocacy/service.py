@@ -53,6 +53,7 @@ from app.modules.advocacy.schemas import (
 from app.modules.aspirations.models import UrgensiAspirasi
 from app.modules.classification.services.classification_service import ClassificationService
 from app.modules.dashboard.service import DashboardService
+from app.modules.master.query_helpers import TargetUnitFilterSpec
 from app.modules.rbac.service import AuthorizationContext
 from app.modules.users.models import Pengguna, PeranPengguna
 from app.modules.workflow.service import WorkflowService
@@ -69,20 +70,36 @@ class AdvocacyService:
     """Service layer enforcing business rules for Commission I Advocacy operations."""
 
     @staticmethod
-    def _validate_target_unit(raw_unit: str, *, allow_all_filter: bool = False) -> Optional[str]:
-        """Reuse canonical target-unit validator and map errors to HTTP 400 INVALID_TARGET_UNIT."""
+    async def _resolve_active_unit_for_write(
+        session: AsyncSession,
+        raw_unit: str,
+    ) -> tuple[int, str]:
+        """Resolve an active DB target unit and map validation errors to HTTP 400 INVALID_TARGET_UNIT."""
         try:
-            if allow_all_filter:
-                return WorkflowService._parse_unit_filter(raw_unit)
-            canonical = ClassificationService.validate_target_unit_value(raw_unit)
+            unit = await ClassificationService.resolve_active_target_unit(session, raw_unit)
         except ValidationException as exc:
             raise BadRequestException(message=exc.message, code="INVALID_TARGET_UNIT") from exc
-        if canonical is None:
+        if unit is None:
             raise BadRequestException(
                 message="Unit tujuan tidak boleh kosong.",
                 code="INVALID_TARGET_UNIT",
             )
-        return canonical
+        return int(unit.id), unit.nama
+
+    @staticmethod
+    async def _resolve_filter_unit_spec(
+        session: AsyncSession,
+        raw_unit: Optional[str],
+    ) -> Optional[TargetUnitFilterSpec]:
+        if raw_unit is None:
+            return None
+        try:
+            return await ClassificationService.resolve_filter_target_unit_spec(
+                session,
+                raw_unit,
+            )
+        except ValidationException as exc:
+            raise BadRequestException(message=exc.message, code="INVALID_TARGET_UNIT") from exc
 
     @staticmethod
     def resolve_waktu_label(
@@ -216,11 +233,7 @@ class AdvocacyService:
         parsed_status = WorkflowService._parse_enum_filter(
             status, StatusAudiensi, "INVALID_AUDIENCE_STATUS_FILTER", "status"
         )
-        parsed_unit = (
-            cls._validate_target_unit(unit_tujuan, allow_all_filter=True)
-            if unit_tujuan is not None
-            else None
-        )
+        parsed_unit = await cls._resolve_filter_unit_spec(session, unit_tujuan)
         WorkflowService._parse_date_range(date_from, date_to, label="tanggal audiensi")
 
         rows, total_items = await AdvocacyRepository.list_audiences(
@@ -264,8 +277,10 @@ class AdvocacyService:
         actor_id = int(actor_ctx.user.id)
         cls._validate_non_negative_ids(payload.aspirasi_ids)
 
-        canonical_unit = cls._validate_target_unit(payload.unit_tujuan)
-        assert canonical_unit is not None
+        unit_id, canonical_unit = await cls._resolve_active_unit_for_write(
+            session,
+            payload.unit_tujuan,
+        )
 
         resolved_waktu = cls.resolve_waktu_label(
             waktu_label=payload.waktu_label,
@@ -288,6 +303,7 @@ class AdvocacyService:
             tanggal=payload.tanggal,
             waktu_label=resolved_waktu,
             lokasi=payload.lokasi.strip() if (payload.lokasi and payload.lokasi.strip()) else None,
+            unit_tujuan_id=unit_id,
             unit_tujuan=canonical_unit,
             pimpinan_id=payload.pimpinan_id,
             status=payload.status,
@@ -373,8 +389,11 @@ class AdvocacyService:
                     message="Unit tujuan tidak boleh dikosongkan.",
                     code="INVALID_TARGET_UNIT",
                 )
-            canonical_unit = cls._validate_target_unit(payload.unit_tujuan)
-            assert canonical_unit is not None
+            unit_id, canonical_unit = await cls._resolve_active_unit_for_write(
+                session,
+                payload.unit_tujuan,
+            )
+            row.unit_tujuan_id = unit_id
             row.unit_tujuan = canonical_unit
 
         if "pimpinan_id" in fields:
@@ -506,7 +525,8 @@ class AdvocacyService:
         )
 
     @staticmethod
-    def _resolve_mapping_context(
+    async def _resolve_mapping_context_async(
+        session: AsyncSession,
         *,
         preset_periode: Optional[str] = None,
         period: Optional[str] = "all",
@@ -533,7 +553,8 @@ class AdvocacyService:
                 ) from exc
 
         try:
-            return ReportsService.resolve_context(
+            return await ReportsService.resolve_context_async(
+                session,
                 report_type=ReportType.PEMETAAN_ISU,
                 preset_periode=resolved_preset,
                 period=period or "all",
@@ -568,7 +589,8 @@ class AdvocacyService:
         """Aggregate PII-free issue clusters & distributions reusing `ReportsService`/`ReportsRepository`."""
         from app.modules.reports.repository import ReportsRepository
 
-        ctx = cls._resolve_mapping_context(
+        ctx = await cls._resolve_mapping_context_async(
+            session,
             preset_periode=preset_periode,
             period=period,
             date_from=date_from,
@@ -657,11 +679,7 @@ class AdvocacyService:
         parsed_status = WorkflowService._parse_enum_filter(
             status, StatusRekomendasiIsu, "INVALID_ISSUE_STATUS_FILTER", "status"
         )
-        parsed_unit = (
-            cls._validate_target_unit(unit_tujuan, allow_all_filter=True)
-            if unit_tujuan is not None
-            else None
-        )
+        parsed_unit = await cls._resolve_filter_unit_spec(session, unit_tujuan)
 
         rows, total_items = await AdvocacyRepository.list_issues(
             session,
@@ -677,10 +695,11 @@ class AdvocacyService:
 
         mapping_summary: Optional[IssueMappingSummary] = None
         if include_mapping:
-            ctx = cls._resolve_mapping_context(
+            ctx = await cls._resolve_mapping_context_async(
+                session,
                 kategori_id=kategori_id,
                 urgensi=parsed_urgensi.value if parsed_urgensi is not None else None,
-                unit_tujuan=parsed_unit,
+                unit_tujuan=parsed_unit.label if parsed_unit is not None else None,
                 recommendation_status=parsed_status.value if parsed_status is not None else None,
             )
             metrics = await ReportsRepository.get_pemetaan_isu_metrics(
@@ -758,8 +777,10 @@ class AdvocacyService:
                 code="CATEGORY_NOT_FOUND",
             )
 
-        canonical_unit = cls._validate_target_unit(payload.unit_tujuan)
-        assert canonical_unit is not None
+        unit_id, canonical_unit = await cls._resolve_active_unit_for_write(
+            session,
+            payload.unit_tujuan,
+        )
 
         if payload.kode is not None:
             resolved_kode = payload.kode.strip()
@@ -783,6 +804,7 @@ class AdvocacyService:
             judul=judul,
             kategori_id=int(category.id),
             cakupan_kampus=cakupan,
+            unit_tujuan_id=unit_id,
             unit_tujuan=canonical_unit,
             urgensi=payload.urgensi,
             status=payload.status,
@@ -886,8 +908,11 @@ class AdvocacyService:
                     message="Unit tujuan tidak boleh dikosongkan.",
                     code="INVALID_TARGET_UNIT",
                 )
-            canonical_unit = cls._validate_target_unit(payload.unit_tujuan)
-            assert canonical_unit is not None
+            unit_id, canonical_unit = await cls._resolve_active_unit_for_write(
+                session,
+                payload.unit_tujuan,
+            )
+            row.unit_tujuan_id = unit_id
             row.unit_tujuan = canonical_unit
 
         if "urgensi" in fields and payload.urgensi is not None:

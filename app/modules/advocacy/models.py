@@ -27,6 +27,7 @@ from app.modules.aspirations.models import UrgensiAspirasi
 
 if TYPE_CHECKING:
     from app.modules.aspirations.models import Aspirasi, Kategori
+    from app.modules.master.models import UnitTujuan
     from app.modules.users.models import Pengguna
 
 
@@ -85,6 +86,7 @@ class Audiensi(Base, TimestampMixin, SoftDeleteMixin):
     __table_args__ = (
         Index("idx_audiensi_tanggal", "tanggal"),
         Index("idx_audiensi_status", "status"),
+        Index("idx_audiensi_unit_tujuan_ref", "unit_tujuan_id"),
         MYSQL_TABLE_OPTS,
     )
 
@@ -93,6 +95,11 @@ class Audiensi(Base, TimestampMixin, SoftDeleteMixin):
     tanggal: Mapped[date] = mapped_column(Date, nullable=False)
     waktu_label: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     lokasi: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    unit_tujuan_id: Mapped[Optional[int]] = mapped_column(
+        INTEGER(unsigned=True),
+        ForeignKey("unit_tujuan.id", name="fk_audiensi_unit_tujuan", ondelete="RESTRICT", onupdate="CASCADE"),
+        nullable=True,
+    )
     unit_tujuan: Mapped[str] = mapped_column(String(150), nullable=False)
     pimpinan_id: Mapped[Optional[int]] = mapped_column(
         INTEGER(unsigned=True),
@@ -111,6 +118,10 @@ class Audiensi(Base, TimestampMixin, SoftDeleteMixin):
     pimpinan: Mapped[Optional["Pengguna"]] = relationship(
         "Pengguna",
         back_populates="audiensi_dipimpin",
+    )
+    unit_tujuan_ref: Mapped[Optional["UnitTujuan"]] = relationship(
+        "UnitTujuan",
+        back_populates="audiensi_list",
     )
     aspirasi_links: Mapped[List["AudiensiAspirasi"]] = relationship(
         "AudiensiAspirasi",
@@ -151,6 +162,7 @@ class RekomendasiIsu(Base, TimestampMixin, SoftDeleteMixin):
     __tablename__ = "rekomendasi_isu"
     __table_args__ = (
         UniqueConstraint("kode", name="uq_rekomendasi_kode"),
+        Index("idx_rekomendasi_unit_tujuan_ref", "unit_tujuan_id"),
         MYSQL_TABLE_OPTS,
     )
 
@@ -163,6 +175,11 @@ class RekomendasiIsu(Base, TimestampMixin, SoftDeleteMixin):
         nullable=False,
     )
     cakupan_kampus: Mapped[str] = mapped_column(String(150), nullable=False)
+    unit_tujuan_id: Mapped[Optional[int]] = mapped_column(
+        INTEGER(unsigned=True),
+        ForeignKey("unit_tujuan.id", name="fk_rekomendasi_unit_tujuan", ondelete="RESTRICT", onupdate="CASCADE"),
+        nullable=True,
+    )
     unit_tujuan: Mapped[str] = mapped_column(String(150), nullable=False)
     urgensi: Mapped[UrgensiAspirasi] = mapped_column(
         mysql_enum(UrgensiAspirasi, name="urgensi_rekomendasi_enum"),
@@ -190,6 +207,10 @@ class RekomendasiIsu(Base, TimestampMixin, SoftDeleteMixin):
     dibuat_oleh: Mapped[Optional["Pengguna"]] = relationship(
         "Pengguna",
         back_populates="rekomendasi_isu_dibuat",
+    )
+    unit_tujuan_ref: Mapped[Optional["UnitTujuan"]] = relationship(
+        "UnitTujuan",
+        back_populates="rekomendasi_isu_list",
     )
 
 
