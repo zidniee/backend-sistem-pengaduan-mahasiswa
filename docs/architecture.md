@@ -778,13 +778,25 @@ Rancangan target untuk modul yang belum aktif (selaras [business-rules.md](./bus
 - **Endpoint Probe:** Gunakan `GET /health` untuk *liveness/readiness probe* load balancer karena dikecualikan dari `RateLimitMiddleware` (memeriksa konektivitas MySQL nyata + timezone `+00:00` tanpa terkena rate limit global).
 - **Checklist Deployment `APP_ENV=production` (Ditegakkan oleh `validate_security_config()`):**
   1. `APP_ENV=production` dan `DEBUG=False` (menonaktifkan `/docs`, `/redoc`, `/openapi.json`).
-  2. `SECRET_KEY` acak kriptografis minimal 32 karakter (bukan nilai placeholder dev) + `IP_HASH_SECRET` terpisah (`[Target — Tahap 4]`).
+  2. `SECRET_KEY`, `ACCESS_CODE_HASH_SECRET`, dan `IP_HASH_SECRET` masing-masing acak kriptografis minimal 32 karakter, bukan placeholder, serta berbeda satu sama lain (`[Implemented]` fail-fast pada `validate_security_config()`).
   3. `COOKIE_SECURE=True` (atau dibiarkan `None`, otomatis `True` di production) dan `COOKIE_DOMAIN` domain publik resmi yang valid (tanpa skema, port, spasi, wildcard, atau IP).
   4. `CORS_ORIGINS` berisi origin HTTPS resmi frontend saja (tanpa `*`, HTTP, atau `localhost`).
-  5. `RATE_LIMIT_ENABLED=True`, `RATE_LIMIT_FAIL_OPEN=False`, dan `REDIS_URL` valid (`redis://`, `rediss://`, atau `unix://`) menunjuk instance Redis aktif. *(Akan ditegakkan wajib non-kosong pada Tahap 4.)*
-  6. Konfigurasi Cloudflare Turnstile (`CAPTCHA_ENABLED=True`, `CAPTCHA_SECRET_KEY`) saat endpoint pengajuan publik aktif (`[Target — Tahap 4]`).
-  7. Jika dijalankan di balik reverse proxy / Next.js BFF yang meneruskan `X-Forwarded-For`, atur `TRUSTED_PROXY_HEADERS=True` hanya bila proxy tepercaya mengontrol header tersebut.
-  8. Pastikan migrasi Alembic telah berada pada revisi terbaru (`alembic upgrade head`) dan **jangan** menjalankan `app/models/seed.py` di production.
+  5. `RATE_LIMIT_ENABLED=True`, `RATE_LIMIT_FAIL_OPEN=False`, dan `REDIS_URL` valid & **wajib non-kosong** (`redis://`, `rediss://`, atau `unix://`) menunjuk instance Redis aktif (`[Implemented]` pada `validate_security_config()`).
+  6. Konfigurasi Cloudflare Turnstile: `CAPTCHA_ENABLED=True` wajib aktif dan `CAPTCHA_SECRET_KEY` (mendukung backward-compatible alias `TURNSTILE_SECRET_KEY`) wajib terisi secret produksi valid (`[Implemented]`).
+  7. Konfigurasi database `DATABASE_URL` non-kosong dan tidak menunjuk database `_test` / `_pytest`.
+  8. Jika dijalankan di balik reverse proxy / Next.js BFF yang meneruskan `X-Forwarded-For`, atur `TRUSTED_PROXY_HEADERS=True` hanya bila proxy tepercaya mengontrol header tersebut.
+  9. Pastikan migrasi Alembic telah berada pada revisi terbaru (`alembic upgrade head`) dan **jangan** menjalankan `app/models/seed.py` di production.
+
+---
+
+## 15. Batasan Komisi I MVP & Kesiapan Ekspansi Arsitektur DPM UMS
+
+1. **MVP Saat Ini (Komisi I + Super Admin):**
+   - Seluruh modul operasional (`aspirations`, `classification`, `workflow`, `dashboard`, `advocacy`, `reports`) beroperasi untuk lingkup **Komisi I (Advokasi & Pengawasan)** (`koordinator` + `anggota`), sementara `super_admin` terisolasi pada modul `users` (`user.manage`) dan halaman akun pribadi (`/dashboard/akun`).
+   - Penjaga ruang lingkup terpusat (`MVP_OPERATIONAL_COMMISSION_CODE`, `MVP_OPERATIONAL_COMMISSION_LABEL`, `is_commission_in_mvp_scope` di `app/modules/rbac/constants.py`) menolak penugasan PIC kasus / pimpinan audiensi / direktori tim bagi staf yang `ProfilPengurus.komisi`-nya berada di luar Komisi I, dan mengisi `Aspirasi.komisi_pengawal` secara konsisten.
+2. **Ekspansi Struktural Pasca-MVP (`ORGANIZATIONAL_EXPANSION_ROADMAP`):**
+   - Tanpa mengubah ulang arsitektur Modular Monolith, skema sudah menyediakan fondasi ekspansi ke **Ketua DPM, Sekretaris Jenderal, Komisi I–IV** melalui: (a) atribut `ProfilPengurus.komisi` & `Aspirasi.komisi_pengawal`, (b) model RBAC dinamis `roles` + `permissions` + `role_permissions` di database, dan (c) pemisahan `AuthorizationContext` berbasis permission granular di lapisan dependensi HTTP dan repository query.
+   - Penambahan ruang kerja, halaman, atau peran untuk Komisi II–IV maupun Pimpinan DPM dilakukan bertahap setelah fase MVP Komisi I selesai dan disetujui.
 
 ### 14.3 Ringkasan Technical Debt Aktual
 1. **`requirements-lock.txt` belum disinkronkan** dengan `requirements.txt` (`asyncmy` & `redis` belum tercatat di lockfile; peringatan upstream `StarletteDeprecationWarning: httpx2`).

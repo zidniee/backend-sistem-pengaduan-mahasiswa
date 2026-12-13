@@ -18,6 +18,7 @@ class Settings(BaseSettings):
         env_file=ROOT_DIR / ".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
+        populate_by_name=True,
         extra="ignore",
     )
 
@@ -236,7 +237,10 @@ class Settings(BaseSettings):
     ACCESS_CODE_GRACE_DAYS: int = 30
     CAPTCHA_ENABLED: bool = True
     CAPTCHA_PROVIDER: str = "turnstile"
-    CAPTCHA_SECRET_KEY: Optional[str] = None
+    CAPTCHA_SECRET_KEY: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("CAPTCHA_SECRET_KEY", "TURNSTILE_SECRET_KEY"),
+    )
     CAPTCHA_VERIFY_URL: str = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
     CAPTCHA_TIMEOUT_SECONDS: float = 5.0
 

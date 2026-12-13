@@ -112,9 +112,13 @@ class AdvocacyRepository:
         session: AsyncSession,
         user_id: int,
     ) -> Optional[Pengguna]:
-        stmt = select(Pengguna).where(
-            Pengguna.id == user_id,
-            Pengguna.deleted_at.is_(None),
+        stmt = (
+            select(Pengguna)
+            .options(selectinload(Pengguna.profil_pengurus))
+            .where(
+                Pengguna.id == user_id,
+                Pengguna.deleted_at.is_(None),
+            )
         )
         return (await session.execute(stmt)).scalar_one_or_none()
 

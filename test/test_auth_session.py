@@ -397,6 +397,13 @@ def test_cookie_security_flags_domain_samesite_and_cors_credentials(
     try:
         monkeypatch.setattr(settings, "APP_ENV", "production")
         monkeypatch.setattr(settings, "SECRET_KEY", "ProductionTestSecretKeyWithAtLeast32Chars!")
+        monkeypatch.setattr(settings, "ACCESS_CODE_HASH_SECRET", "ProdAccessCodeHmacWithAtLeast32CharsLong!!")
+        monkeypatch.setattr(settings, "IP_HASH_SECRET", "ProdClientIpHmacWithAtLeast32CharsLong!!!!")
+        monkeypatch.setattr(settings, "CAPTCHA_ENABLED", True)
+        monkeypatch.setattr(settings, "CAPTCHA_SECRET_KEY", "0x4AAAAAAA_ProdTestTurnstileSecretKey")
+        if not settings.REDIS_URL:
+            monkeypatch.setattr(settings, "REDIS_URL", "redis://127.0.0.1:6379/1")
+        monkeypatch.setattr("app.core.security._validate_production_database_config", lambda: None)
         monkeypatch.setattr(settings, "DEBUG", False)
         monkeypatch.setattr(settings, "COOKIE_SECURE", True)
         monkeypatch.setattr(settings, "COOKIE_SAMESITE", "none")

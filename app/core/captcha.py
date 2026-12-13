@@ -130,9 +130,22 @@ class TurnstileCaptchaVerifier:
             ) from exc
 
         if not isinstance(body, dict) or not bool(body.get("success")):
-            logger.warning("CAPTCHA verification rejected (provider=%s)", settings.CAPTCHA_PROVIDER)
+            raw_codes = body.get("error-codes") if isinstance(body, dict) else None
+            is_expired_or_dup = (
+                isinstance(raw_codes, list)
+                and "timeout-or-duplicate" in {str(code).strip().lower() for code in raw_codes}
+            )
+            logger.warning(
+                "CAPTCHA verification rejected (provider=%s, reason=%s)",
+                settings.CAPTCHA_PROVIDER,
+                "timeout_or_duplicate" if is_expired_or_dup else "rejected",
+            )
             raise ValidationException(
-                message="Verifikasi CAPTCHA tidak valid atau telah kedaluwarsa. Silakan ulangi.",
+                message=(
+                    "Token verifikasi CAPTCHA telah kedaluwarsa atau sudah digunakan. Silakan ulangi."
+                    if is_expired_or_dup
+                    else "Verifikasi CAPTCHA tidak valid atau telah kedaluwarsa. Silakan ulangi."
+                ),
                 code="CAPTCHA_INVALID",
             )
 

@@ -1053,11 +1053,25 @@ def test_wave42_captcha_turnstile_and_rate_limit_including_unavailable(
     _reset_limiter()
     _cleanup_aspirations_and_masters(isolated_test_db)
 
-    # 1. Test real TurnstileCaptchaVerifier with httpx.MockTransport
+    # 1. Test Settings canonical + backward-compatible Turnstile alias (`TURNSTILE_SECRET_KEY` -> `CAPTCHA_SECRET_KEY`)
+    from app.core.config import Settings
+
+    alias_settings = Settings(_env_file=None, TURNSTILE_SECRET_KEY="alias-turnstile-secret-val")
+    assert alias_settings.CAPTCHA_SECRET_KEY == "alias-turnstile-secret-val"
+    canonical_settings = Settings(
+        _env_file=None,
+        CAPTCHA_SECRET_KEY="canonical-captcha-secret-val",
+        TURNSTILE_SECRET_KEY="alias-turnstile-secret-val",
+    )
+    assert canonical_settings.CAPTCHA_SECRET_KEY == "canonical-captcha-secret-val"
+
+    # 2. Test real TurnstileCaptchaVerifier with httpx.MockTransport
     def _mock_handler(req: httpx.Request) -> httpx.Response:
         body_text = req.content.decode("utf-8")
         if "TOKEN_GOOD" in body_text:
             return httpx.Response(200, json={"success": True})
+        if "TOKEN_EXPIRED" in body_text:
+            return httpx.Response(200, json={"success": False, "error-codes": ["timeout-or-duplicate"]})
         if "TOKEN_UPSTREAM_502" in body_text:
             return httpx.Response(502, text="Bad Gateway")
         if "TOKEN_TIMEOUT" in body_text:
@@ -1089,6 +1103,15 @@ def test_wave42_captcha_turnstile_and_rate_limit_including_unavailable(
             )
             assert r_inv.status_code == 422
             assert r_inv.json()["code"] == "CAPTCHA_INVALID"
+
+            # Expired/duplicate token -> 422 CAPTCHA_INVALID
+            r_exp = client.post(
+                "/api/v1/public/aspirations",
+                json={**base_payload, "captcha_token": "TOKEN_EXPIRED"},
+            )
+            assert r_exp.status_code == 422
+            assert r_exp.json()["code"] == "CAPTCHA_INVALID"
+            assert "kedaluwarsa" in r_exp.json()["error"].lower()
 
             # Upstream 502 -> fail-closed 503 CAPTCHA_UNAVAILABLE
             r_502 = client.post(

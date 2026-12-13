@@ -1,5 +1,6 @@
 import enum
-from typing import Union
+import re
+from typing import Optional, Tuple, Union
 
 
 class PermissionCode(str, enum.Enum):
@@ -23,6 +24,39 @@ class PermissionCode(str, enum.Enum):
     MASTER_LOKASI_MANAGE = "master.lokasi.manage"
     MASTER_KATEGORI_MANAGE = "master.kategori.manage"
     MASTER_UNIT_TUJUAN_MANAGE = "master.unit_tujuan.manage"
+
+
+MVP_OPERATIONAL_COMMISSION_CODE: str = "komisi_1"
+MVP_OPERATIONAL_COMMISSION_LABEL: str = "Komisi I (Advokasi & Pengawasan)"
+
+# Roadmap struktur organisasi DPM UMS untuk ekspansi pasca-MVP (belum diaktifkan di runtime MVP)
+ORGANIZATIONAL_EXPANSION_ROADMAP: Tuple[Tuple[str, str, str], ...] = (
+    ("ketua_dpm", "Ketua DPM UMS", "post_mvp_planned"),
+    ("sekjen_dpm", "Sekretaris Jenderal DPM UMS", "post_mvp_planned"),
+    ("komisi_1", MVP_OPERATIONAL_COMMISSION_LABEL, "mvp_active"),
+    ("komisi_2", "Komisi II (Pendanaan)", "post_mvp_planned"),
+    ("komisi_3", "Komisi III (Perundang-undangan)", "post_mvp_planned"),
+    ("komisi_4", "Komisi IV (Eksternal)", "post_mvp_planned"),
+)
+
+_COMMISSION_1_SCOPE_RE = re.compile(
+    r"^(komisi[_\s-]*1|komisi[_\s-]+i(?:\s*[\(\-\u2014].*)?)$",
+    re.IGNORECASE,
+)
+
+
+def is_commission_in_mvp_scope(komisi: Optional[str]) -> bool:
+    """Return True if profile commission label belongs to MVP Commission I or is unset legacy data.
+
+    Explicitly rejects other organizational units/commissions (e.g., Komisi II–IV, Ketua DPM)
+    so operational Commission I workflows never cross boundaries while keeping expansion hooks clean.
+    """
+    if komisi is None:
+        return True
+    cleaned = " ".join(str(komisi).strip().split())
+    if not cleaned:
+        return True
+    return bool(_COMMISSION_1_SCOPE_RE.match(cleaned))
 
 
 def normalize_permission_code(permission: Union[PermissionCode, str]) -> str:

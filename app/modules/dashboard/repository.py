@@ -27,6 +27,7 @@ from app.modules.master.query_helpers import (
     build_target_unit_condition,
     build_target_unit_grouping,
 )
+from app.modules.rbac.constants import is_commission_in_mvp_scope
 from app.modules.users.models import Pengguna, PeranPengguna, ProfilPengurus
 from app.modules.workflow.models import RiwayatPenugasan, RiwayatStatus
 from app.modules.workflow.transitions import ACTIVE_CASE_STATUSES
@@ -806,7 +807,18 @@ class DashboardRepository:
             )
             .order_by(Pengguna.peran.desc(), Pengguna.nama.asc(), Pengguna.id.asc())
         )
-        return list((await session.execute(stmt)).scalars().all())
+        rows = list((await session.execute(stmt)).scalars().all())
+        scoped: List[Pengguna] = []
+        for user in rows:
+            profile = (
+                user.profil_pengurus
+                if (user.profil_pengurus is not None and user.profil_pengurus.deleted_at is None)
+                else None
+            )
+            if profile is not None and not is_commission_in_mvp_scope(profile.komisi):
+                continue
+            scoped.append(user)
+        return scoped
 
     @classmethod
     async def get_team_workload_aggregates(

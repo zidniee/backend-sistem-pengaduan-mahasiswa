@@ -53,6 +53,7 @@ from app.modules.advocacy.schemas import (
 from app.modules.aspirations.models import UrgensiAspirasi
 from app.modules.classification.services.classification_service import ClassificationService
 from app.modules.dashboard.service import DashboardService
+from app.modules.rbac.constants import is_commission_in_mvp_scope
 from app.modules.master.query_helpers import TargetUnitFilterSpec
 from app.modules.rbac.service import AuthorizationContext
 from app.modules.users.models import Pengguna, PeranPengguna
@@ -151,6 +152,16 @@ class AdvocacyService:
         if user.peran not in _ALLOWED_AUDIENCE_LEADER_ROLES:
             raise BadRequestException(
                 message="Pimpinan audiensi harus merupakan pengurus aktif Komisi I (koordinator atau anggota).",
+                code="INVALID_AUDIENCE_LEADER",
+            )
+        profile = (
+            user.profil_pengurus
+            if (user.profil_pengurus is not None and user.profil_pengurus.deleted_at is None)
+            else None
+        )
+        if profile is not None and not is_commission_in_mvp_scope(profile.komisi):
+            raise BadRequestException(
+                message="Pimpinan audiensi di luar ruang lingkup operasional Komisi I pada tahap MVP tidak dapat ditugaskan.",
                 code="INVALID_AUDIENCE_LEADER",
             )
         return user

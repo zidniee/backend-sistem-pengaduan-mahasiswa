@@ -758,3 +758,91 @@ def test_public_endpoints_accessible_and_error_responses_hide_internals() -> Non
         )
         assert logout_res.status_code == 200
         assert logout_res.json() == {"ok": True, "message": "Sesi berhasil diakhiri."}
+
+
+def test_stage_c_commission_1_mvp_boundary_and_expansion_readiness() -> None:
+    """Stage C: Enforce Commission I operational MVP boundary while preserving expansion hooks."""
+    from app.core.exceptions import BadRequestException, ValidationException
+    from app.modules.advocacy.service import AdvocacyService
+    from app.modules.dashboard.repository import DashboardRepository
+    from app.modules.rbac.constants import (
+        MVP_OPERATIONAL_COMMISSION_LABEL,
+        ORGANIZATIONAL_EXPANSION_ROADMAP,
+        is_commission_in_mvp_scope,
+    )
+    from app.modules.users.models import KetersediaanPengurus, ProfilPengurus
+    from app.modules.workflow.service import WorkflowService
+
+    assert is_commission_in_mvp_scope(None) is True
+    assert is_commission_in_mvp_scope("") is True
+    assert is_commission_in_mvp_scope(MVP_OPERATIONAL_COMMISSION_LABEL) is True
+    assert is_commission_in_mvp_scope("Komisi I") is True
+    assert is_commission_in_mvp_scope("komisi_1") is True
+    for outside in (
+        "Komisi II",
+        "Komisi II (Pendanaan)",
+        "Komisi III (Perundang-undangan)",
+        "Komisi IV (Eksternal)",
+        "Ketua DPM UMS",
+        "Sekretaris Jenderal DPM",
+    ):
+        assert is_commission_in_mvp_scope(outside) is False
+
+    roadmap_codes = {code for code, _, _ in ORGANIZATIONAL_EXPANSION_ROADMAP}
+    assert {"ketua_dpm", "sekjen_dpm", "komisi_1", "komisi_2", "komisi_3", "komisi_4"} <= roadmap_codes
+
+    komisi2_email = "komisi2.outofscope@ums.ac.id"
+    superadmin_email = "superadmin.stagec@ums.ac.id"
+    komisi2_id = _create_temp_user(
+        email=komisi2_email,
+        peran=PeranPengguna.ANGGOTA,
+        nomor_induk="K2-001",
+        password="StageCPassword!2026",
+    )
+    superadmin_id = _create_temp_user(
+        email=superadmin_email,
+        peran=PeranPengguna.SUPER_ADMIN,
+        nomor_induk="SA-001",
+        password="StageCPassword!2026",
+    )
+
+    async def _attach_komisi2_profile(session: AsyncSession) -> None:
+        async with session.begin():
+            session.add(
+                ProfilPengurus(
+                    pengguna_id=komisi2_id,
+                    komisi="Komisi II (Pendanaan)",
+                    jabatan="Anggota Komisi II",
+                    ketersediaan=KetersediaanPengurus.TERSEDIA,
+                    kapasitas_maksimal=8,
+                )
+            )
+
+    async def _verify_boundaries(session: AsyncSession) -> None:
+        staff = await DashboardRepository.get_active_commission_staff(session)
+        staff_ids = {int(u.id) for u in staff}
+        assert komisi2_id not in staff_ids
+        assert superadmin_id not in staff_ids
+
+        with pytest.raises(ValidationException) as pic_scope_err:
+            await WorkflowService._resolve_valid_pic(session, komisi2_id)
+        assert pic_scope_err.value.code == "INVALID_PIC_COMMISSION_SCOPE"
+
+        with pytest.raises(ValidationException) as pic_role_err:
+            await WorkflowService._resolve_valid_pic(session, superadmin_id)
+        assert pic_role_err.value.code == "INVALID_PIC_ROLE"
+
+        with pytest.raises(BadRequestException) as leader_scope_err:
+            await AdvocacyService._resolve_valid_pimpinan(session, komisi2_id)
+        assert leader_scope_err.value.code == "INVALID_AUDIENCE_LEADER"
+
+        with pytest.raises(BadRequestException) as leader_role_err:
+            await AdvocacyService._resolve_valid_pimpinan(session, superadmin_id)
+        assert leader_role_err.value.code == "INVALID_AUDIENCE_LEADER"
+
+    try:
+        asyncio.run(_run_isolated_db(_attach_komisi2_profile))
+        asyncio.run(_run_isolated_db(_verify_boundaries))
+    finally:
+        _delete_temp_user(komisi2_email)
+        _delete_temp_user(superadmin_email)

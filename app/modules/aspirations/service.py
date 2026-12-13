@@ -46,6 +46,7 @@ from app.modules.aspirations.privacy import (
     is_access_code_expired,
     map_public_status_and_progress,
 )
+from app.modules.rbac.constants import MVP_OPERATIONAL_COMMISSION_LABEL
 from app.modules.aspirations.repository import (
     AspirationRepository,
     CategoryRepository,
@@ -484,6 +485,7 @@ class AspirationService:
                     kode_akses_expires_at=None,
                     ip_pengirim_hash=ip_hash,
                     kategori_id=None,  # DECIDED — student never picks category; ML/HITL assigns later
+                    komisi_pengawal=MVP_OPERATIONAL_COMMISSION_LABEL,
                     pelapor_id=identity["pelapor_id"],
                     status_verifikasi=StatusVerifikasi.MENUNGGU_VERIFIKASI,
                     status=StatusAspirasi.DITERIMA,

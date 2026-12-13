@@ -38,7 +38,11 @@ from app.modules.aspirations.service import (
 )
 from app.modules.classification.services.classification_service import ClassificationService
 from app.modules.master.query_helpers import TargetUnitFilterSpec
-from app.modules.rbac.constants import PermissionCode
+from app.modules.rbac.constants import (
+    MVP_OPERATIONAL_COMMISSION_LABEL,
+    PermissionCode,
+    is_commission_in_mvp_scope,
+)
 from app.modules.rbac.service import AuthorizationContext, RbacService
 from app.modules.users.models import KetersediaanPengurus, Pengguna, PeranPengguna
 from app.modules.workflow.models import RiwayatPenugasan, RiwayatStatus
@@ -505,6 +509,11 @@ class WorkflowService:
             if (pic.profil_pengurus is not None and pic.profil_pengurus.deleted_at is None)
             else None
         )
+        if profile is not None and not is_commission_in_mvp_scope(profile.komisi):
+            raise ValidationException(
+                message="PIC kasus di luar ruang lingkup operasional Komisi I pada tahap MVP tidak dapat ditugaskan.",
+                code="INVALID_PIC_COMMISSION_SCOPE",
+            )
         ketersediaan = profile.ketersediaan.value if profile is not None else None
         kapasitas = profile.kapasitas_maksimal if profile is not None else None
 
@@ -717,6 +726,7 @@ class WorkflowService:
                 kategori_id=kategori_id,
                 unit_tujuan_id=unit_tujuan_id,
                 unit_tujuan=unit_tujuan,
+                komisi_pengawal=MVP_OPERATIONAL_COMMISSION_LABEL,
                 pelapor_id=None,
                 status_verifikasi=payload.status_verifikasi,
                 status=StatusAspirasi.DITERIMA,
@@ -1042,6 +1052,8 @@ class WorkflowService:
 
         row.status_verifikasi = StatusVerifikasi.DITERUSKAN_KASUS
         row.status = StatusAspirasi.DITINJAU
+        if row.komisi_pengawal is None:
+            row.komisi_pengawal = MVP_OPERATIONAL_COMMISSION_LABEL
         row.dipromosikan_oleh_id = actor_ctx.user.id
         row.dipromosikan_pada = now_utc
         if row.diverifikasi_pada is None:

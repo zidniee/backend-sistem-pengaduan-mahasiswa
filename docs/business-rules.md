@@ -388,3 +388,14 @@ stateDiagram-v2
 3. **`O-03`:** Kebijakan pemulihan / kirim ulang kode akses rahasia bagi pelapor tanpa login yang menyertakan email sebelum batas 30 hari pasca-`Selesai`.
 4. **`O-04` (Rincian Tugas Tambahan `super_admin`):** Peran `super_admin` dipertahankan terpisah dari operasional Komisi I dan tidak otomatis mengelola master data formulir aspirasi; rincian kewenangan tambahan di luar `user.manage` tetap belum ditentukan (`OPEN`).
 *(Catatan: Isi data operasional `fakultas`, `program_studi`, dan `lokasi_kejadian` tidak lagi menjadi blocker karena telah diputuskan `DECIDED` dikosongkan pada awal sistem untuk diisi langsung oleh Ketua Komisi I (`koordinator`), sementara pengujian otomatis memakai fixture data UMS.)*
+
+---
+
+## 12. Batas Cakupan Organisasi MVP (`DECIDED`) & Roadmap Ekspansi DPM UMS
+
+1. **Batas MVP Aktif — Hanya Komisi I + Administrasi Akun Global:**
+   - **Operasional Advokasi & Pengawasan:** Eksklusif untuk **Komisi I** (`koordinator` dan `anggota`) pada fase MVP pertama.
+   - **Pengelolaan Akun Global vs Anggota Komisi:** `user.manage` dikelola oleh `super_admin` (`/api/v1/users*`), sedangkan penugasan & pengawasan beban kerja anggota Komisi I dilakukan oleh `koordinator` tanpa memberikan `user.manage` kepadanya dan tanpa memberikan izin operasional/master kepada `super_admin`.
+   - **Penegakan Teknis MVP:** Penugasan PIC kasus, pimpinan audiensi, dan daftar staf tim memvalidasi batas Komisi I via `is_commission_in_mvp_scope(ProfilPengurus.komisi)` dan merekam `Aspirasi.komisi_pengawal`.
+2. **Roadmap Organisasi Pasca-MVP *(Out of Scope untuk MVP Saat Ini)*:**
+   - Ekspansi ke **Ketua DPM**, **Sekretaris Jenderal DPM**, **Komisi II (Pendanaan)**, **Komisi III (Perundang-undangan)**, dan **Komisi IV (Eksternal)** beserta ruang kerja masing-masing dan isolasi query per komisi/jabatan berada di roadmap pengembangan lanjutan pasca-MVP.

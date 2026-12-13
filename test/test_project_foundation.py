@@ -202,6 +202,12 @@ def test_security_hashing_jwt_and_production_secret_validation(
 
     monkeypatch.setattr(settings, "APP_ENV", "production")
     monkeypatch.setattr(settings, "SECRET_KEY", "short-weak-key")
+    monkeypatch.setattr(settings, "ACCESS_CODE_HASH_SECRET", "ProdAccessHmacSecretAtLeast32CharsLong!!")
+    monkeypatch.setattr(settings, "IP_HASH_SECRET", "ProdIpHmacSecretAtLeast32CharsLong!!!!!!!")
+    monkeypatch.setattr(settings, "CAPTCHA_ENABLED", True)
+    monkeypatch.setattr(settings, "CAPTCHA_SECRET_KEY", "turnstile-live-secret-0xABCDEF1234567890")
+    monkeypatch.setattr(settings, "DATABASE_URL", "mysql+asyncmy://app:strongpass@db.dpm.ums.ac.id:3306/db_pengaduan_prod?charset=utf8mb4")
+    monkeypatch.setattr(settings, "REDIS_URL", "rediss://:redispass@redis.dpm.ums.ac.id:6380/0")
     monkeypatch.setattr(settings, "DEBUG", False)
     monkeypatch.setattr(settings, "COOKIE_SECURE", True)
     monkeypatch.setattr(settings, "CORS_ORIGINS", ["https://dpm.ums.ac.id"])
@@ -210,7 +216,7 @@ def test_security_hashing_jwt_and_production_secret_validation(
     with pytest.raises(RuntimeError):
         validate_security_config()
 
-    monkeypatch.setattr(settings, "SECRET_KEY", "A" * 40)
+    monkeypatch.setattr(settings, "SECRET_KEY", "ProdJwtSecretKeyAtLeast32CharsLong!!!!!!!")
     validate_security_config()
 
 

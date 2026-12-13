@@ -29,6 +29,11 @@ _PLACEHOLDER_SECRETS = {
     "changeme",
     "secret",
 }
+_TEST_TURNSTILE_DUMMY_SECRETS = {
+    "1x0000000000000000000000000000000aa",
+    "2x0000000000000000000000000000000aa",
+    "3x0000000000000000000000000000000aa",
+}
 
 
 def hash_password(plain_password: str) -> str:
@@ -173,10 +178,32 @@ def _validate_production_cors_origins(origins: List[str]) -> Optional[str]:
     return None
 
 
+def _is_weak_or_placeholder_secret(value: Optional[str]) -> bool:
+    cleaned = (value or "").strip()
+    return (
+        not cleaned
+        or cleaned.lower() in _PLACEHOLDER_SECRETS
+        or len(cleaned) < _MIN_SECRET_KEY_LENGTH
+    )
+
+
+def _validate_production_database_config() -> Optional[str]:
+    db_url = (settings.DATABASE_URL or "").strip()
+    if not db_url:
+        return "DATABASE_URL wajib dikonfigurasi pada mode production."
+    parsed = urlparse(db_url)
+    db_name = (parsed.path or "").lstrip("/").strip().lower()
+    if not db_name:
+        return "Nama database pada DATABASE_URL wajib diisi pada mode production."
+    if db_name.endswith("_test") or db_name.endswith("_pytest") or db_name.startswith("test_db_"):
+        return "DATABASE_URL pada mode production tidak boleh mengarah ke database pengujian."
+    return None
+
+
 def validate_security_config() -> None:
     """Validate security configuration at startup; fail fast in production on unsafe settings."""
     secret = (settings.SECRET_KEY or "").strip()
-    is_weak_secret = secret in _PLACEHOLDER_SECRETS or len(secret) < _MIN_SECRET_KEY_LENGTH
+    is_weak_secret = _is_weak_or_placeholder_secret(secret)
     is_production = settings.APP_ENV.strip().lower() == "production"
 
     if not is_production:
@@ -192,8 +219,27 @@ def validate_security_config() -> None:
         errors.append(
             f"SECRET_KEY wajib dikonfigurasi minimal {_MIN_SECRET_KEY_LENGTH} karakter acak yang aman pada mode production."
         )
+
+    access_hmac = (settings.ACCESS_CODE_HASH_SECRET or "").strip()
+    if _is_weak_or_placeholder_secret(access_hmac):
+        errors.append(
+            f"ACCESS_CODE_HASH_SECRET wajib dikonfigurasi minimal {_MIN_SECRET_KEY_LENGTH} karakter acak pada mode production."
+        )
+    elif access_hmac == secret:
+        errors.append("ACCESS_CODE_HASH_SECRET tidak boleh identik dengan SECRET_KEY pada mode production.")
+
+    ip_hmac = (settings.IP_HASH_SECRET or "").strip()
+    if _is_weak_or_placeholder_secret(ip_hmac):
+        errors.append(
+            f"IP_HASH_SECRET wajib dikonfigurasi minimal {_MIN_SECRET_KEY_LENGTH} karakter acak pada mode production."
+        )
+    elif ip_hmac == secret:
+        errors.append("IP_HASH_SECRET tidak boleh identik dengan SECRET_KEY pada mode production.")
+
     if settings.DEBUG:
         errors.append("DEBUG wajib bernilai False pada mode production.")
+    if settings.ACCESS_TOKEN_EXPIRE_MINUTES < 1 or settings.REFRESH_TOKEN_EXPIRE_DAYS < 1:
+        errors.append("Masa berlaku token sesi dan refresh token wajib minimal 1 unit pada mode production.")
     if settings.COOKIE_SECURE is False:
         errors.append("COOKIE_SECURE tidak boleh bernilai False pada mode production.")
     if settings.COOKIE_DOMAIN:
@@ -205,13 +251,34 @@ def validate_security_config() -> None:
     if cors_err:
         errors.append(cors_err)
 
+    db_err = _validate_production_database_config()
+    if db_err:
+        errors.append(db_err)
+
+    if not settings.CAPTCHA_ENABLED:
+        errors.append("CAPTCHA_ENABLED wajib bernilai True pada mode production.")
+    else:
+        captcha_secret = (settings.CAPTCHA_SECRET_KEY or "").strip()
+        if (
+            not captcha_secret
+            or captcha_secret.lower() in _PLACEHOLDER_SECRETS
+            or captcha_secret.lower() in _TEST_TURNSTILE_DUMMY_SECRETS
+        ):
+            errors.append(
+                "CAPTCHA_SECRET_KEY wajib dikonfigurasi dengan kunci secret Turnstile produksi yang valid pada mode production."
+            )
+
     if not settings.RATE_LIMIT_ENABLED:
         errors.append("RATE_LIMIT_ENABLED wajib bernilai True pada mode production.")
     if settings.RATE_LIMIT_FAIL_OPEN:
         errors.append("RATE_LIMIT_FAIL_OPEN tidak diperbolehkan bernilai True pada mode production.")
 
-    if settings.REDIS_URL:
-        parsed_redis = urlparse(settings.REDIS_URL.strip())
+    redis_url = (settings.REDIS_URL or "").strip()
+    if not redis_url:
+        if settings.RATE_LIMIT_ENABLED:
+            errors.append("REDIS_URL wajib dikonfigurasi pada mode production ketika RATE_LIMIT_ENABLED aktif.")
+    else:
+        parsed_redis = urlparse(redis_url)
         if parsed_redis.scheme.lower() not in {"redis", "rediss", "unix"} or (
             parsed_redis.scheme.lower() != "unix" and not parsed_redis.hostname
         ):
