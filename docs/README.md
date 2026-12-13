@@ -38,6 +38,7 @@ Direktori `docs/` ini menghimpun seluruh catatan implementasi teknis, laporan pe
 - [phase-2-2-0-stage1-audit-report.md](./audit/phase-2-2-0-stage1-audit-report.md) — Audit implementasi aktual Tahap 1 Phase 2.2.0
 - [stage7-backend-integration-audit-report.md](./audit/stage7-backend-integration-audit-report.md) — Audit pra-integrasi frontend Tahap 7
 - [phase-8.2-final-integration-audit.md](./audit/phase-8.2-final-integration-audit.md) — Audit final integrasi Phase 8.2
+- [phase-8.6-readiness-audit.md](./audit/phase-8.6-readiness-audit.md) — Audit read-only kesiapan integrasi Machine Learning (Phase 8.6.0)
 
 ### 2. Laporan Progres & Validasi (`docs/reports/`)
 - [auth06-integration-security-report.md](./reports/auth06-integration-security-report.md)
@@ -47,6 +48,8 @@ Direktori `docs/` ini menghimpun seluruh catatan implementasi teknis, laporan pe
 - [phase-2-0-1-stabilization-report.md](./reports/phase-2-0-1-stabilization-report.md)
 - [phase-2-1-categories-report.md](./reports/phase-2-1-categories-report.md)
 - [phase-2-2-0-stage2-docs-report.md](./reports/phase-2-2-0-stage2-docs-report.md)
+- [phase-8.6.1-8.6.3-completion-report.md](./reports/phase-8.6.1-8.6.3-completion-report.md) — Laporan penyelesaian Phase 8.6.1–8.6.3 (Dataset Governance, Evaluasi Out-of-Sample 3 Target, Manifest & Keamanan Artifact ML)
+- [phase-8.6.4-8.6.6-completion-report.md](./reports/phase-8.6.4-8.6.6-completion-report.md) — Laporan penyelesaian Phase 8.6.4–8.6.6 (Backend ML Readiness & Summary API, Frontend ML Overview & HITL, Regresi & Integrasi E2E)
 
 ### 3. Implementasi & Kesiapan Integrasi (`docs/implementation/`)
 - [phase-8.2-audit.md](./implementation/phase-8.2-audit.md)

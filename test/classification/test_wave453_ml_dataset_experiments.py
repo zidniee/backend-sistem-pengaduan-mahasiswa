@@ -18,15 +18,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models import Kategori
+from app.modules.classification.ml.constants import (
+    CANONICAL_TARGET_UNITS,
+    CANONICAL_URGENCY_LABELS,
+)
 from app.modules.classification.ml.loader import ArtifactLoader, ModelLoadState
 from app.modules.classification.experiments.dataset import (
-    CANONICAL_URGENCY_LABELS,
     DatasetFormatError,
     DatasetRecord,
     anonymize_text,
     audit_dataset,
     load_dataset_records,
     prepare_target_dataset,
+)
+from app.modules.classification.experiments.evaluation import (
+    run_reproducible_benchmark,
+    save_evaluation_report,
 )
 from app.modules.classification.experiments.experiments import (
     ArtifactExportBlockedError,
@@ -88,6 +95,7 @@ def _build_mechanical_fixture_records(
                 ),
                 kategori=cat_1,
                 urgensi=urg,
+                unit_tujuan=CANONICAL_TARGET_UNITS[1],
                 is_verified=True,
                 group_id=f"grp-f-{idx}",
                 source_ref=f"fixture-f-{idx}",
@@ -109,6 +117,7 @@ def _build_mechanical_fixture_records(
                 ),
                 kategori=cat_2,
                 urgensi=urg,
+                unit_tujuan=CANONICAL_TARGET_UNITS[0],
                 is_verified=True,
                 group_id=f"grp-a-{idx}",
                 source_ref=f"fixture-a-{idx}",
@@ -144,24 +153,82 @@ def test_wave453_dataset_format_pii_rejection_anonymization_and_verified_gating(
         load_dataset_records(bad_pii_csv)
     assert exc_pii.value.code == "FORBIDDEN_PII_COLUMNS"
 
-    # 1b. Reject O-02 `unit_tujuan` target column while O-02 is OPEN
-    bad_o02_jsonl = tmp_path / "bad_o02.jsonl"
-    bad_o02_jsonl.write_text(
+    # 1b. Accept `unit_tujuan` column (O-02 DECIDED) and validate against CANONICAL_TARGET_UNITS
+    valid_3target_jsonl = tmp_path / "valid_3target.jsonl"
+    valid_3target_jsonl.write_text(
         json.dumps(
             {
-                "judul": "Judul uji",
-                "isi": "Isi uji",
+                "judul": "Judul uji 3 target",
+                "isi": "Isi uji fasilitas gedung kuliah",
                 "kategori": _ACTIVE_CAT_1,
-                "unit_tujuan": "Biro Akademik",
-                "is_verified": True,
+                "urgensi": "Tinggi",
+                "unit_tujuan": CANONICAL_TARGET_UNITS[0],
+                "source_type": "synthetic_llm_assisted",
+                "is_verified": False,
+            }
+        )
+        + "\n"
+        + json.dumps(
+            {
+                "judul": "Unit tujuan tidak kanonik",
+                "isi": "Isi uji unit tujuan invalid",
+                "kategori": _ACTIVE_CAT_2,
+                "urgensi": "Sedang",
+                "unit_tujuan": "Unit Fiktif Tidak Terdaftar",
+                "source_type": "synthetic_llm_assisted",
+                "is_verified": False,
             }
         )
         + "\n",
         encoding="utf-8",
     )
-    with pytest.raises(DatasetFormatError) as exc_o02:
-        load_dataset_records(bad_o02_jsonl)
-    assert exc_o02.value.code == "FORBIDDEN_O02_TARGET_COLUMN"
+    loaded_3target = load_dataset_records(valid_3target_jsonl)
+    assert len(loaded_3target) == 2
+    assert loaded_3target[0].unit_tujuan == CANONICAL_TARGET_UNITS[0]
+    assert loaded_3target[0].is_verified is False
+
+    # Default audit/prepare keeps is_verified=False excluded
+    default_audit = audit_dataset(
+        loaded_3target,
+        valid_categories=[_ACTIVE_CAT_1, _ACTIVE_CAT_2],
+        valid_target_units=CANONICAL_TARGET_UNITS,
+        min_samples_per_class=1,
+    )
+    assert default_audit.verified_rows == 0
+    assert default_audit.synthetic_rows == 2
+    assert default_audit.targets["unit_tujuan"].labeled_verified_count == 0
+    assert "NO_HUMAN_VERIFIED_GROUND_TRUTH" in default_audit.blocking_reasons
+
+    default_prep_unit = prepare_target_dataset(
+        loaded_3target,
+        target="unit_tujuan",
+        valid_labels=CANONICAL_TARGET_UNITS,
+    )
+    assert len(default_prep_unit.samples) == 0
+    assert default_prep_unit.dropped_unverified == 2
+
+    # Explicit MVP synthetic opt-in includes synthetic rows while preserving is_verified=False and validating canonical units
+    mvp_audit = audit_dataset(
+        loaded_3target,
+        valid_categories=[_ACTIVE_CAT_1, _ACTIVE_CAT_2],
+        valid_target_units=CANONICAL_TARGET_UNITS,
+        min_samples_per_class=1,
+        allow_unverified_synthetic=True,
+    )
+    assert mvp_audit.targets["unit_tujuan"].labeled_verified_count == 1
+    assert mvp_audit.targets["unit_tujuan"].invalid_label_count == 1
+    assert mvp_audit.targets["unit_tujuan"].invalid_labels_found == ("Unit Fiktif Tidak Terdaftar",)
+
+    mvp_prep_unit = prepare_target_dataset(
+        loaded_3target,
+        target="unit_tujuan",
+        valid_labels=CANONICAL_TARGET_UNITS,
+        allow_unverified_synthetic=True,
+    )
+    assert len(mvp_prep_unit.samples) == 1
+    assert mvp_prep_unit.samples[0].is_verified is False
+    assert mvp_prep_unit.contains_unverified_synthetic is True
+    assert mvp_prep_unit.is_production_export_eligible is False
 
     # 1c. Reject unsupported file extension & missing text columns
     bad_ext = tmp_path / "data.txt"
@@ -590,11 +657,18 @@ def test_wave453_controlled_artifact_export_manifest_and_production_lock(
         target="urgensi",
         valid_labels=CANONICAL_URGENCY_LABELS,
     )
+    prep_unit = prepare_target_dataset(
+        records,
+        target="unit_tujuan",
+        valid_labels=CANONICAL_TARGET_UNITS,
+    )
 
     cat_report = run_linear_svm_experiment(prep_cat, test_size=0.25, random_state=42)
     urg_report = run_linear_svm_experiment(prep_urg, test_size=0.25, random_state=42)
+    unit_report = run_linear_svm_experiment(prep_unit, test_size=0.25, random_state=42)
     assert cat_report.eligibility.is_eligible is True
     assert urg_report.eligibility.is_eligible is True
+    assert unit_report.eligibility.is_eligible is True
 
     # 1. Production `ml/` directory is strictly LOCKED unless `allow_production_export=True`
     with pytest.raises(ArtifactExportBlockedError) as exc_prod_lock:
@@ -605,8 +679,34 @@ def test_wave453_controlled_artifact_export_manifest_and_production_lock(
             category_report=cat_report,
             priority_dataset=prep_urg,
             priority_report=urg_report,
+            target_unit_dataset=prep_unit,
+            target_unit_report=unit_report,
         )
     assert exc_prod_lock.value.code == "PRODUCTION_EXPORT_LOCKED"
+
+    # 1b. Unverified synthetic dataset is strictly BLOCKED from production export even if allow_production_export=True
+    syn_records = [
+        rec.model_copy(update={"is_verified": False, "source_type": "synthetic_llm_assisted"})
+        for rec in records
+    ]
+    prep_syn_cat = prepare_target_dataset(
+        syn_records,
+        target="kategori",
+        valid_labels=[_ACTIVE_CAT_1, _ACTIVE_CAT_2],
+        allow_unverified_synthetic=True,
+    )
+    assert prep_syn_cat.contains_unverified_synthetic is True
+    assert prep_syn_cat.is_production_export_eligible is False
+    syn_cat_report = run_linear_svm_experiment(prep_syn_cat, test_size=0.25, random_state=42)
+    with pytest.raises(ArtifactExportBlockedError) as exc_syn_export:
+        export_verified_artifact_bundle(
+            settings.ML_ARTIFACTS_DIR,
+            model_version="blocked-syn-v1",
+            category_dataset=prep_syn_cat,
+            category_report=syn_cat_report,
+            allow_production_export=True,
+        )
+    assert exc_syn_export.value.code == "UNVERIFIED_DATASET_EXPORT_BLOCKED"
 
     # 2. Ineligible report is strictly BLOCKED from exporting
     strict_ineligible = run_linear_svm_experiment(
@@ -626,7 +726,7 @@ def test_wave453_controlled_artifact_export_manifest_and_production_lock(
         )
     assert exc_inelig.value.code == "MODEL_NOT_ELIGIBLE_FOR_EXPORT"
 
-    # 3. Export to isolated `tmp_path` succeeds & passes full ArtifactLoader + LinearSvmPipeline round-trip
+    # 3. Export 3 verified targets to isolated `tmp_path` succeeds & passes ArtifactLoader + LinearSvmPipeline
     out_dir = tmp_path / "verified_bundle"
     load_report = export_verified_artifact_bundle(
         out_dir,
@@ -635,20 +735,22 @@ def test_wave453_controlled_artifact_export_manifest_and_production_lock(
         category_report=cat_report,
         priority_dataset=prep_urg,
         priority_report=urg_report,
+        target_unit_dataset=prep_unit,
+        target_unit_report=unit_report,
     )
     assert load_report.state == ModelLoadState.READY
     assert load_report.manifest_present is True
     assert load_report.vectorizer_loaded is True
     assert load_report.bundle is not None
-    assert load_report.bundle.target_unit_model is None  # O-02 strictly disabled!
+    assert load_report.bundle.target_unit_model is not None
 
     manifest_raw = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest_raw["confidence_score_enabled"] is False
-    assert manifest_raw["targets"]["unit_tujuan"]["enabled"] is False
+    assert manifest_raw["targets"]["unit_tujuan"]["enabled"] is True
     assert manifest_raw["preprocessing"]["config_fingerprint"] == PreprocessingConfig().fingerprint()
     assert len(manifest_raw["vectorizer"]["sha256"]) == 64
 
-    # Verify runtime `LinearSvmPipeline` produces discrete predictions cleanly without confidence score
+    # Verify runtime `LinearSvmPipeline` produces 3 discrete predictions cleanly without confidence score
     pipe = LinearSvmPipeline(load_report.bundle)
     out = pipe.predict(
         "Kerusakan lampu dan proyektor ruang kuliah gedung",
@@ -657,7 +759,7 @@ def test_wave453_controlled_artifact_export_manifest_and_production_lock(
     assert out.status_inferensi == StatusInferensiML.BERHASIL
     assert out.kategori_label == _ACTIVE_CAT_1
     assert out.urgensi is not None
-    assert out.unit_tujuan is None
+    assert out.unit_tujuan in CANONICAL_TARGET_UNITS
     assert not hasattr(out, "confidence")
 
     # Confirm operational `ml/` directory remains untouched by test exports!
@@ -667,3 +769,74 @@ def test_wave453_controlled_artifact_export_manifest_and_production_lock(
         for p in settings.ML_ARTIFACTS_DIR.rglob("*")
     )
     assert ml_snapshot_after == ml_snapshot_before
+
+
+@pytest.mark.unit
+def test_wave453_reproducible_three_target_benchmark_compares_raw_and_sastrawi(
+    tmp_path: Path,
+) -> None:
+    """Out-of-sample 3-target benchmark is deterministic, compares raw vs PySastrawi, and keeps is_verified=False."""
+    base_records = _build_mechanical_fixture_records(n_cat_1=18, n_cat_2=18)
+    syn_records = [
+        rec.model_copy(
+            update={
+                "is_verified": False,
+                "source_type": "synthetic_llm_assisted",
+            }
+        )
+        for rec in base_records
+    ]
+
+    rep1 = run_reproducible_benchmark(
+        syn_records,
+        test_size=0.25,
+        n_splits=3,
+        random_state=42,
+        min_df=1,
+        use_calibrated_cv=True,
+        valid_categories=[_ACTIVE_CAT_1, _ACTIVE_CAT_2],
+        valid_urgencies=["Tinggi", "Sedang"],
+        valid_target_units=[CANONICAL_TARGET_UNITS[0], CANONICAL_TARGET_UNITS[1]],
+        allow_unverified_synthetic=True,
+    )
+    rep2 = run_reproducible_benchmark(
+        syn_records,
+        test_size=0.25,
+        n_splits=3,
+        random_state=42,
+        min_df=1,
+        use_calibrated_cv=True,
+        valid_categories=[_ACTIVE_CAT_1, _ACTIVE_CAT_2],
+        valid_urgencies=["Tinggi", "Sedang"],
+        valid_target_units=[CANONICAL_TARGET_UNITS[0], CANONICAL_TARGET_UNITS[1]],
+        allow_unverified_synthetic=True,
+    )
+
+    # Strip timestamp for deterministic structural comparison
+    rep1_cmp = {k: v for k, v in rep1.items() if k != "generated_at_utc"}
+    rep2_cmp = {k: v for k, v in rep2.items() if k != "generated_at_utc"}
+    assert rep1_cmp == rep2_cmp
+    assert rep1["dataset_governance"]["verified_rows"] == 0
+    assert rep1["dataset_governance"]["synthetic_rows"] == len(syn_records)
+    assert rep1["dataset_governance"]["is_verified_preserved_false"] is True
+
+    for target_name in ("kategori", "urgensi", "unit_tujuan"):
+        for mode_name in ("experiment_raw", "sastrawi_v1"):
+            entry = rep1["targets"][target_name][mode_name]
+            holdout = entry["holdout"]
+            cv = entry["cross_validation"]
+            assert 0.0 <= holdout["accuracy"] <= 1.0
+            assert 0.0 <= holdout["macro_precision"] <= 1.0
+            assert 0.0 <= holdout["macro_recall"] <= 1.0
+            assert 0.0 <= holdout["macro_f1"] <= 1.0
+            assert 0.0 <= holdout["weighted_f1"] <= 1.0
+            assert sum(sum(row) for row in holdout["confusion_matrix"]) == holdout["test_count"]
+            for lbl in holdout["labels"]:
+                assert lbl in holdout["classification_report"]
+            assert cv["n_splits"] >= 2
+            assert len(cv["fold_accuracies"]) == cv["n_splits"]
+
+    saved_path = save_evaluation_report(rep1, tmp_path / "eval_report.json")
+    assert saved_path.is_file()
+    loaded = json.loads(saved_path.read_text(encoding="utf-8"))
+    assert set(loaded["targets"].keys()) == {"kategori", "urgensi", "unit_tujuan"}

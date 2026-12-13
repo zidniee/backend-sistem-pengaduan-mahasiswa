@@ -1,8 +1,9 @@
 """Reproducible Linear SVM + TF-IDF training, evaluation, preprocessing analysis, and artifact export.
 
-Strictly reuses Gelombang 4.5.1 components (`IndonesianTextPreprocessor`, `PreprocessingConfig`,
+Strictly reuses runtime components (`IndonesianTextPreprocessor`, `PreprocessingConfig`,
 `save_artifact_bundle`, `ArtifactLoader`, `LinearSvmPipeline`) to guarantee zero training-serving
-skew, zero confidence scores (D-09), and strict O-01 / O-02 governance boundaries.
+skew, zero raw confidence scores (D-09), and strict separation between MVP synthetic experiments
+and verified production artifact exports.
 """
 
 from collections import Counter
@@ -32,6 +33,7 @@ from app.modules.classification.ml.loader import (
     ModelLoadState,
 )
 from app.modules.classification.experiments.dataset import (
+    PreprocessingMode,
     PreparedSample,
     PreparedTargetDataset,
     TargetName,
@@ -236,7 +238,7 @@ class CandidateEvaluationResult:
 
 @dataclass(frozen=True)
 class TargetExperimentReport:
-    """Full reproducible experiment output for one classification target (`kategori` or `urgensi`)."""
+    """Full reproducible experiment output for one classification target (`kategori`, `urgensi`, or `unit_tujuan`)."""
 
     target: TargetName
     random_state: int
@@ -246,8 +248,10 @@ class TargetExperimentReport:
     train_class_distribution: Dict[str, int]
     test_class_distribution: Dict[str, int]
     group_overlap_count: int
+    preprocessing_mode: PreprocessingMode
     preprocessing_config: Dict[str, Any]
     preprocessing_fingerprint: str
+    contains_unverified_synthetic: bool
     baseline: BaselineEvaluationSummary
     candidates: Tuple[CandidateEvaluationResult, ...]
     best_candidate_name: str
@@ -264,8 +268,10 @@ class TargetExperimentReport:
             "train_class_distribution": self.train_class_distribution,
             "test_class_distribution": self.test_class_distribution,
             "group_overlap_count": self.group_overlap_count,
+            "preprocessing_mode": self.preprocessing_mode,
             "preprocessing_config": self.preprocessing_config,
             "preprocessing_fingerprint": self.preprocessing_fingerprint,
+            "contains_unverified_synthetic": self.contains_unverified_synthetic,
             "baseline": asdict(self.baseline),
             "candidates": [c.to_dict() for c in self.candidates],
             "best_candidate_name": self.best_candidate_name,
@@ -427,6 +433,9 @@ def run_linear_svm_experiment(
         weighted_f1=round(float(dummy_weighted_f1), 4),
     )
 
+    use_lowercase = dataset.preprocessing_mode == "experiment_raw"
+    token_pattern = r"(?u)\b\w\w+\b" if use_lowercase else r"(?u)\b\w+\b"
+
     # 2. Evaluate all TF-IDF + LinearSVC candidates on exact same split (zero leakage!)
     results: List[CandidateEvaluationResult] = []
     for cfg in candidates:
@@ -435,8 +444,8 @@ def run_linear_svm_experiment(
             min_df=cfg.min_df,
             max_df=cfg.max_df,
             sublinear_tf=cfg.sublinear_tf,
-            lowercase=False,  # Preprocessing already handled deterministically by IndonesianTextPreprocessor
-            token_pattern=r"(?u)\b\w+\b",
+            lowercase=use_lowercase,
+            token_pattern=token_pattern,
         )
         # STRICT FEATURIZATION ORDERING: fit ONLY on train, transform test independently
         x_train_vec = vectorizer.fit_transform(x_train)
@@ -544,8 +553,10 @@ def run_linear_svm_experiment(
         train_class_distribution=train_dist,
         test_class_distribution=test_dist,
         group_overlap_count=group_overlap,
+        preprocessing_mode=dataset.preprocessing_mode,
         preprocessing_config=dataset.preprocessing_config.to_dict(),
         preprocessing_fingerprint=dataset.preprocessing_config.fingerprint(),
+        contains_unverified_synthetic=dataset.contains_unverified_synthetic,
         baseline=baseline,
         candidates=tuple(results),
         best_candidate_name=best_result.config.name,
@@ -730,6 +741,8 @@ def export_verified_artifact_bundle(
     category_report: Optional[TargetExperimentReport] = None,
     priority_dataset: Optional[PreparedTargetDataset] = None,
     priority_report: Optional[TargetExperimentReport] = None,
+    target_unit_dataset: Optional[PreparedTargetDataset] = None,
+    target_unit_report: Optional[TargetExperimentReport] = None,
     random_state: int = 42,
     allow_production_export: bool = False,
     allow_ineligible_export: bool = False,
@@ -737,28 +750,51 @@ def export_verified_artifact_bundle(
     """Fit final TF-IDF + LinearSVC bundle using chosen configs, save via `save_artifact_bundle()`,
     and verify round-trip loading via `ArtifactLoader`.
 
-    Refuses to write to operational `ml/` unless BOTH eligibility checks pass AND
-    `allow_production_export=True`. Strictly keeps `target_unit_model=None` (O-02 OPEN).
+    Strictly separates experiment policy from production export policy:
+    - Refuses to write to operational `artifacts/` unless BOTH eligibility checks pass AND
+      `allow_production_export=True`.
+    - Strictly blocks exporting unverified/synthetic (`is_verified=False`) datasets to production
+      (or without `allow_ineligible_export=True`), regardless of `allow_unverified_synthetic`.
     """
-    if category_dataset is None and priority_dataset is None:
+    provided_datasets = [
+        ds
+        for ds in (category_dataset, priority_dataset, target_unit_dataset)
+        if ds is not None
+    ]
+    if not provided_datasets:
         raise ArtifactExportBlockedError(
             "NO_TARGET_PROVIDED",
-            "Minimal satu target (kategori atau urgensi) harus disediakan untuk ekspor artifact.",
+            "Minimal satu target (kategori, urgensi, atau unit_tujuan) harus disediakan untuk ekspor artifact.",
         )
 
     is_prod_target = _is_inside_production_ml_dir(output_dir)
     if is_prod_target and not allow_production_export:
         raise ArtifactExportBlockedError(
             "PRODUCTION_EXPORT_LOCKED",
-            "Ekspor ke direktori operasional `ml/` dikunci secara default (allow_production_export=False).",
+            "Ekspor ke direktori operasional `artifacts/` dikunci secara default (allow_production_export=False).",
         )
 
-    # Enforce eligibility gates strictly
+    # Separate production export eligibility: NEVER allow unverified/synthetic datasets in production
+    unverified_reasons = [
+        f"{ds.target}:UNVERIFIED_OR_SYNTHETIC_DATA"
+        for ds in provided_datasets
+        if not ds.is_production_export_eligible
+    ]
+    if unverified_reasons and (is_prod_target or not allow_ineligible_export):
+        raise ArtifactExportBlockedError(
+            "UNVERIFIED_DATASET_EXPORT_BLOCKED",
+            "Ekspor artifact ditolak karena dataset mengandung data belum terverifikasi (`is_verified=False`).",
+            reasons=unverified_reasons,
+        )
+
+    # Enforce model evaluation eligibility gates strictly
     blockers: List[str] = []
     if category_report is not None and not category_report.eligibility.is_eligible:
         blockers.extend(f"kategori:{r}" for r in category_report.eligibility.blocking_reasons)
     if priority_report is not None and not priority_report.eligibility.is_eligible:
         blockers.extend(f"urgensi:{r}" for r in priority_report.eligibility.blocking_reasons)
+    if target_unit_report is not None and not target_unit_report.eligibility.is_eligible:
+        blockers.extend(f"unit_tujuan:{r}" for r in target_unit_report.eligibility.blocking_reasons)
 
     if blockers and (is_prod_target or not allow_ineligible_export):
         raise ArtifactExportBlockedError(
@@ -767,17 +803,14 @@ def export_verified_artifact_bundle(
             reasons=blockers,
         )
 
-    # Ensure preprocessing config parity across targets
-    configs = [
-        ds.preprocessing_config
-        for ds in (category_dataset, priority_dataset)
-        if ds is not None
-    ]
+    # Ensure preprocessing config and mode parity across targets
+    configs = [ds.preprocessing_config for ds in provided_datasets]
+    modes = {ds.preprocessing_mode for ds in provided_datasets}
     base_prep_config = configs[0]
-    if any(cfg.fingerprint() != base_prep_config.fingerprint() for cfg in configs[1:]):
+    if any(cfg.fingerprint() != base_prep_config.fingerprint() for cfg in configs[1:]) or len(modes) > 1:
         raise ArtifactExportBlockedError(
             "PREPROCESSING_CONFIG_MISMATCH",
-            "Konfigurasi preprocessing antara target kategori dan urgensi tidak identik.",
+            "Konfigurasi preprocessing antar target tidak identik.",
         )
 
     # Select shared TF-IDF hyperparameters from primary eligible report
@@ -787,71 +820,62 @@ def export_verified_artifact_bundle(
         else (
             priority_report.best_result.config
             if priority_report is not None
-            else DEFAULT_EXPERIMENT_GRID[0]
+            else (
+                target_unit_report.best_result.config
+                if target_unit_report is not None
+                else DEFAULT_EXPERIMENT_GRID[0]
+            )
         )
     )
 
     # Fit shared TF-IDF vectorizer over the union of verified anonymized training documents
     corpus_texts: List[str] = []
     seen_texts: set[str] = set()
-    for ds in (category_dataset, priority_dataset):
-        if ds is None:
-            continue
+    for ds in provided_datasets:
         for s in ds.samples:
             if s.preprocessed_text not in seen_texts:
                 seen_texts.add(s.preprocessed_text)
                 corpus_texts.append(s.preprocessed_text)
 
+    use_lowercase = next(iter(modes)) == "experiment_raw"
     vectorizer = TfidfVectorizer(
         ngram_range=primary_cfg.ngram_range,
         min_df=primary_cfg.min_df,
         max_df=primary_cfg.max_df,
         sublinear_tf=primary_cfg.sublinear_tf,
-        lowercase=False,
-        token_pattern=r"(?u)\b\w+\b",
+        lowercase=use_lowercase,
+        token_pattern=r"(?u)\b\w\w+\b" if use_lowercase else r"(?u)\b\w+\b",
     )
     vectorizer.fit(corpus_texts)
 
-    category_model: Optional[LinearSVC] = None
-    if category_dataset is not None:
-        cat_cfg = (
-            category_report.best_result.config
-            if category_report is not None
-            else primary_cfg
-        )
-        x_cat = vectorizer.transform([s.preprocessed_text for s in category_dataset.samples])
-        y_cat = [s.label for s in category_dataset.samples]
-        category_model = LinearSVC(
-            C=cat_cfg.c_value,
-            class_weight=cat_cfg.class_weight,
+    def _fit_target(
+        ds: Optional[PreparedTargetDataset],
+        rep: Optional[TargetExperimentReport],
+    ) -> Optional[LinearSVC]:
+        if ds is None:
+            return None
+        cfg = rep.best_result.config if rep is not None else primary_cfg
+        x_mat = vectorizer.transform([s.preprocessed_text for s in ds.samples])
+        y_vec = [s.label for s in ds.samples]
+        est = LinearSVC(
+            C=cfg.c_value,
+            class_weight=cfg.class_weight,
             random_state=random_state,
         )
-        category_model.fit(x_cat, y_cat)
+        est.fit(x_mat, y_vec)
+        return est
 
-    priority_model: Optional[LinearSVC] = None
-    if priority_dataset is not None:
-        urg_cfg = (
-            priority_report.best_result.config
-            if priority_report is not None
-            else primary_cfg
-        )
-        x_urg = vectorizer.transform([s.preprocessed_text for s in priority_dataset.samples])
-        y_urg = [s.label for s in priority_dataset.samples]
-        priority_model = LinearSVC(
-            C=urg_cfg.c_value,
-            class_weight=urg_cfg.class_weight,
-            random_state=random_state,
-        )
-        priority_model.fit(x_urg, y_urg)
+    category_model = _fit_target(category_dataset, category_report)
+    priority_model = _fit_target(priority_dataset, priority_report)
+    target_unit_model = _fit_target(target_unit_dataset, target_unit_report)
 
-    # Save strictly via Gelombang 4.5.1 contract (O-02 target_unit_model=None, zero confidence scores)
     save_artifact_bundle(
         output_dir,
         model_version=model_version,
         vectorizer=vectorizer,
         category_model=category_model,
         priority_model=priority_model,
-        target_unit_model=None,
+        target_unit_model=target_unit_model,
         preprocessing_config=base_prep_config,
     )
 
@@ -863,7 +887,7 @@ def export_verified_artifact_bundle(
         category_model_path=output_dir / "svm_kategori.joblib",
         priority_model_path=output_dir / "svm_prioritas.joblib",
         target_unit_model_path=output_dir / "svm_unit_tujuan.joblib",
-        enable_target_unit=False,
+        enable_target_unit=target_unit_model is not None,
         verify_checksums=True,
     )
     load_report = ArtifactLoader.load(paths)

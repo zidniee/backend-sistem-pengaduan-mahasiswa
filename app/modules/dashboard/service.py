@@ -8,6 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import BadRequestException
 from app.core.period import parse_utc_period
 from app.modules.aspirations.models import StatusAspirasi, UrgensiAspirasi
+from app.modules.classification.ml.pipeline import default_model_registry
+from app.modules.classification.services.classification_service import ClassificationService
 from app.modules.dashboard.repository import DashboardRepository
 from app.modules.dashboard.schemas import (
     AspirationSummaryCounts,
@@ -18,10 +20,14 @@ from app.modules.dashboard.schemas import (
     CommissionCaseDistributionItem,
     DashboardFilterContext,
     DashboardKpiMetrics,
+    DashboardMlPredictionPreviewItem,
+    DashboardMlValidationPreviewItem,
     DashboardRecentActivityItem,
     DashboardSummaryResponse,
     DashboardTeamResponse,
+    MlPredictionDistributions,
     MlSummaryCounts,
+    MlTargetDistributionBucket,
     MonthlyTrendPoint,
     StatusPipelineStageItem,
     StudentSatisfactionSummary,
@@ -195,6 +201,35 @@ class DashboardService:
             unit_tujuan=parsed_unit_spec,
             status=parsed_status,
         )
+        ml_dists = await DashboardRepository.get_ml_distributions(
+            session,
+            period_start=period_start,
+            period_end=period_end,
+            kategori_id=kategori_id,
+            urgensi=parsed_urgensi,
+            unit_tujuan=parsed_unit_spec,
+            status=parsed_status,
+        )
+        recent_ml_pred_rows = await DashboardRepository.get_recent_ml_predictions(
+            session,
+            period_start=period_start,
+            period_end=period_end,
+            kategori_id=kategori_id,
+            urgensi=parsed_urgensi,
+            unit_tujuan=parsed_unit_spec,
+            status=parsed_status,
+            limit=5,
+        )
+        recent_ml_val_rows = await DashboardRepository.get_recent_ml_validations(
+            session,
+            period_start=period_start,
+            period_end=period_end,
+            kategori_id=kategori_id,
+            urgensi=parsed_urgensi,
+            unit_tujuan=parsed_unit_spec,
+            status=parsed_status,
+            limit=5,
+        )
         attention_rows = await DashboardRepository.get_top_attention_cases(
             session,
             now_utc=now_utc,
@@ -276,6 +311,87 @@ class DashboardService:
                         c_row.penanggung_jawab.nama if c_row.penanggung_jawab is not None else None
                     ),
                     created_at=c_row.created_at,
+                )
+            )
+
+        ml_urg_map: Dict[str, int] = {}
+        for u_row in ml_dists["urgencies"]:
+            u_raw = u_row["urgensi"]
+            u_val = u_raw.value if hasattr(u_raw, "value") else str(u_raw)
+            ml_urg_map[u_val] = int(u_row["jumlah"] or 0)
+
+        recent_ml_predictions: List[DashboardMlPredictionPreviewItem] = []
+        for p_row in recent_ml_pred_rows:
+            asp = p_row.aspirasi
+            if asp is None:
+                continue
+            pred_unit_name = (
+                p_row.prediksi_unit_tujuan_ref.nama
+                if p_row.prediksi_unit_tujuan_ref is not None
+                else p_row.prediksi_unit_tujuan
+            )
+            recent_ml_predictions.append(
+                DashboardMlPredictionPreviewItem(
+                    id=int(p_row.id),
+                    aspirasi_id=int(p_row.aspirasi_id),
+                    kode_pelacakan=asp.kode_pelacakan,
+                    judul=asp.judul,
+                    prediksi_kategori_id=p_row.prediksi_kategori_id,
+                    prediksi_kategori_nama=(
+                        p_row.prediksi_kategori.nama
+                        if p_row.prediksi_kategori is not None
+                        else None
+                    ),
+                    prediksi_urgensi=(
+                        p_row.prediksi_urgensi.value
+                        if p_row.prediksi_urgensi is not None
+                        else None
+                    ),
+                    prediksi_unit_tujuan_id=p_row.prediksi_unit_tujuan_id,
+                    prediksi_unit_tujuan=pred_unit_name,
+                    final_kategori_nama=(
+                        asp.kategori.nama if asp.kategori is not None else None
+                    ),
+                    final_urgensi=asp.urgensi.value if asp.urgensi is not None else None,
+                    final_unit_tujuan=asp.unit_tujuan,
+                    status_inferensi=p_row.status_inferensi.value,
+                    status_validasi=p_row.status_validasi.value,
+                    model_version=p_row.model_version,
+                    pesan_error_ringkas=p_row.pesan_error_ringkas,
+                    created_at=p_row.created_at,
+                )
+            )
+
+        recent_ml_validations: List[DashboardMlValidationPreviewItem] = []
+        for v_row in recent_ml_val_rows:
+            asp = v_row.aspirasi
+            if asp is None:
+                continue
+            val_user = v_row.pengguna
+            val_role = (
+                (val_user.peran.value if hasattr(val_user.peran, "value") else str(val_user.peran))
+                if val_user is not None
+                else None
+            )
+            recent_ml_validations.append(
+                DashboardMlValidationPreviewItem(
+                    id=int(v_row.id),
+                    aspirasi_id=int(v_row.aspirasi_id),
+                    prediksi_ml_id=v_row.prediksi_ml_id,
+                    kode_pelacakan=asp.kode_pelacakan,
+                    judul=asp.judul,
+                    keputusan=v_row.keputusan.value,
+                    sumber_mode=v_row.sumber_mode.value,
+                    final_kategori_nama=(
+                        v_row.final_kategori.nama
+                        if v_row.final_kategori is not None
+                        else None
+                    ),
+                    final_urgensi=v_row.final_urgensi.value,
+                    final_unit_tujuan=v_row.final_unit_tujuan,
+                    validator_nama=val_user.nama if val_user is not None else None,
+                    validator_role=val_role,
+                    created_at=v_row.created_at,
                 )
             )
 
@@ -384,6 +500,35 @@ class DashboardService:
                 for m_key in month_keys
             ],
             rekap_ml=MlSummaryCounts(**ml_counts),
+            ml_readiness=ClassificationService.build_model_readiness(default_model_registry),
+            distribusi_prediksi_ml=MlPredictionDistributions(
+                kategori=[
+                    MlTargetDistributionBucket(
+                        kategori_id=(
+                            int(r["kategori_id"]) if r["kategori_id"] is not None else None
+                        ),
+                        label=str(r["label"]),
+                        jumlah=int(r["jumlah"] or 0),
+                    )
+                    for r in ml_dists["categories"]
+                ],
+                urgensi=[
+                    MlTargetDistributionBucket(
+                        label=u.value,
+                        jumlah=ml_urg_map.get(u.value, 0),
+                    )
+                    for u in UrgensiAspirasi
+                ],
+                unit_tujuan=[
+                    MlTargetDistributionBucket(
+                        label=str(r["label"]),
+                        jumlah=int(r["jumlah"] or 0),
+                    )
+                    for r in ml_dists["target_units"]
+                ],
+            ),
+            prediksi_ml_terbaru=recent_ml_predictions,
+            validasi_ml_terbaru=recent_ml_validations,
             top_kasus_perhatian=attention_items,
             aktivitas_terbaru=cls._serialize_recent_activities(recent_rows),
             agenda_mendatang=[

@@ -101,6 +101,13 @@ class MlModelReadinessSummary(BaseModel):
     manifest_present: bool
     vectorizer_loaded: bool
     error_code: Optional[str] = None
+    bundle_format: Optional[str] = None
+    preprocessing_mode: Optional[str] = None
+    checksum_verified: bool = False
+    sklearn_compatible: bool = True
+    sklearn_version: Optional[str] = None
+    checked_at: Optional[datetime] = None
+    warnings: List[str] = Field(default_factory=list)
     targets: Dict[str, MlTargetReadiness] = Field(default_factory=dict)
 
 

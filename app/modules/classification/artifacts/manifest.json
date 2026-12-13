@@ -1,0 +1,83 @@
+{
+  "schema_version": "1.0",
+  "bundle_format": "unified_pipeline",
+  "model_version": "pipeline-aspirasi-ums-mvp-v1",
+  "algorithm": "linear_svm_tfidf",
+  "confidence_score_enabled": false,
+  "preprocessing_mode": "experiment_raw",
+  "trained_at": "2026-12-12T00:00:00Z",
+  "preprocessing": {
+    "version": "experiment-tfidf-raw-v1",
+    "lowercase": true,
+    "strip_urls_and_emails": false,
+    "remove_digits": false,
+    "remove_stopwords": false,
+    "use_stemming": false,
+    "min_token_length": 2,
+    "title_repeat": 1,
+    "config_fingerprint": "8f2edfaf098d0e2e8fc725f864276414e5635ecd8aec02f228c4625844bc8a77"
+  },
+  "dependencies": {
+    "python_version": "3.12.10",
+    "scikit_learn_version": "1.9.1",
+    "joblib_version": "1.6.0",
+    "numpy_version": "2.5.4",
+    "scipy_version": "1.18.1",
+    "pysastrawi_installed": true
+  },
+  "compatible_sklearn_versions": [
+    "1.9.1",
+    "1.9.*"
+  ],
+  "pipeline": {
+    "artifact_file": "model_result/pipeline_aspirasi_ums.joblib",
+    "sha256": "01c0b5686be0c5ef9a5bcf1cdd3956e661b8158d42b71790e32e1ea5fcc3fd47",
+    "vocabulary_size": 10360
+  },
+  "targets": {
+    "kategori": {
+      "enabled": true,
+      "classes": [
+        "AIK, Pesantren, & Perkaderan",
+        "Akademik & Pembelajaran",
+        "Fasilitas & Infrastruktur Kampus",
+        "Kekerasan, Perundungan, & Diskriminasi",
+        "Kemahasiswaan, Beasiswa, & Talenta",
+        "Keuangan & Biaya Pendidikan",
+        "Riset, Pengabdian (KKN), & Publikasi",
+        "Teknologi Informasi & Jaringan",
+        "Urusan Internasional & Kemitraan"
+      ],
+      "notes": "9 kategori kanonis (CalibratedClassifierCV sigmoid LinearSVC, dilatih atas dataset sintetis MVP is_verified=False)."
+    },
+    "urgensi": {
+      "enabled": true,
+      "classes": [
+        "Kritis",
+        "Rendah",
+        "Sedang",
+        "Tinggi"
+      ],
+      "notes": "4 tingkat urgensi kanonis (CalibratedClassifierCV sigmoid LinearSVC, dilatih atas dataset sintetis MVP is_verified=False)."
+    },
+    "unit_tujuan": {
+      "enabled": true,
+      "classes": [
+        "Direktorat Akademik dan Admisi",
+        "Direktorat Aset, Sarana, dan Prasarana",
+        "Direktorat Kemahasiswaan dan Pengembangan Talenta Inovasi",
+        "Direktorat Keuangan",
+        "Direktorat Pascasarjana",
+        "Direktorat Reputasi, Kemitraan, dan Urusan Internasional",
+        "Direktorat Riset, Pengabdian kepada Masyarakat, Publikasi, dan Sentra KI",
+        "Direktorat Sistem dan Teknologi Informasi",
+        "Lembaga Pengembangan Mata Kuliah dan Layanan Bahasa",
+        "Lembaga Pengembangan Pendidikan dan Inovasi Pembelajaran",
+        "Lembaga Pengembangan Persyarikatan, Pengkaderan, dan Alumni",
+        "Lembaga Pengembangan Pondok, Al-Islam, dan Kemuhammadiyahan",
+        "Satgas PPKPT"
+      ],
+      "notes": "13 unit tujuan kanonis (CalibratedClassifierCV sigmoid LinearSVC, dilatih atas dataset sintetis MVP is_verified=False)."
+    }
+  }
+}

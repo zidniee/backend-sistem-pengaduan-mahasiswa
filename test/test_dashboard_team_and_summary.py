@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Iterator
 
 from fastapi.testclient import TestClient
@@ -500,6 +501,24 @@ def test_dashboard_summary_team_metrics_filters_and_data_integrity(
                 "corrected": 1,
             }
 
+            # Phase 8.6.4: ml_readiness, distribusi_prediksi_ml, prediksi_ml_terbaru & validasi_ml_terbaru
+            readiness = s["ml_readiness"]
+            assert readiness["state"] in {"ready", "degraded", "unavailable", "not_loaded"}
+            assert "checksum_verified" in readiness
+            assert "sklearn_compatible" in readiness
+            assert "targets" in readiness
+            assert "sha256" not in str(readiness).lower() or "checksum_verified" in readiness
+
+            ml_dist_kat = {d["label"]: d["jumlah"] for d in s["distribusi_prediksi_ml"]["kategori"]}
+            assert sum(ml_dist_kat.values()) == 2
+            ml_dist_unit = {d["label"]: d["jumlah"] for d in s["distribusi_prediksi_ml"]["unit_tujuan"]}
+            assert sum(ml_dist_unit.values()) == 2
+
+            assert len(s["prediksi_ml_terbaru"]) == 3
+            pred_statuses = {p["status_inferensi"] for p in s["prediksi_ml_terbaru"]}
+            assert pred_statuses == {"berhasil", "gagal"}
+            assert s["validasi_ml_terbaru"] == []
+
             # Attention cases prioritize active overdue critical escalated case #1 & leak zero PII
             assert s["top_kasus_perhatian"][0]["id"] == meta["c1_id"]
             assert s["top_kasus_perhatian"][0]["is_overdue"] is True
@@ -631,6 +650,57 @@ def test_dashboard_summary_team_metrics_filters_and_data_integrity(
 
 
 @pytest.mark.integration
+def test_dashboard_summary_remains_200_and_reports_unavailable_readiness_on_ml_failure(
+    isolated_test_db: TestDatabaseContext,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When ML artifact checksum fails, `/dashboard/summary` still returns 200 OK with `unavailable` readiness."""
+    import json
+    import shutil
+    from app.modules.classification.ml.pipeline import default_model_registry
+
+    _reset_limiter()
+    _cleanup_dashboard_data(isolated_test_db)
+    _seed_dashboard_dataset(isolated_test_db)
+
+    bad_manifest = tmp_path / "manifest.json"
+    raw_manifest = json.loads(
+        (settings.ML_ARTIFACTS_DIR / "manifest.json").read_text(encoding="utf-8")
+    )
+    raw_manifest["pipeline"]["sha256"] = "a" * 64
+    model_dir = tmp_path / "model_result"
+    model_dir.mkdir(parents=True)
+    shutil.copy2(
+        settings.ML_ARTIFACTS_DIR / "model_result" / "pipeline_aspirasi_ums.joblib",
+        model_dir / "pipeline_aspirasi_ums.joblib",
+    )
+    bad_manifest.write_text(json.dumps(raw_manifest), encoding="utf-8")
+
+    monkeypatch.setattr(settings, "ML_MANIFEST_PATH", str(bad_manifest))
+    monkeypatch.setattr(settings, "ML_VERIFY_CHECKSUMS", True)
+
+    app = isolated_test_db.create_app()
+    try:
+        with TestClient(app) as client:
+            _login(client, settings.SEED_COORDINATOR_EMAIL, settings.SEED_COORDINATOR_PASSWORD)
+            res = client.get("/api/v1/dashboard/summary")
+            assert res.status_code == 200, res.text
+            body = res.json()
+            readiness = body["ml_readiness"]
+            assert readiness["state"] == "unavailable"
+            assert readiness["error_code"] == "CHECKSUM_MISMATCH"
+            assert readiness["checksum_verified"] is False
+            assert readiness["checked_at"] is not None
+            # Must never leak filesystem paths or full SHA-256 digests
+            assert str(tmp_path) not in res.text
+            assert ("a" * 64) not in res.text
+    finally:
+        default_model_registry.unload()
+        _cleanup_dashboard_data(isolated_test_db)
+
+
+@pytest.mark.integration
 def test_dashboard_rbac_authorization_and_permission_enforcement(
     isolated_test_db: TestDatabaseContext,
 ) -> None:
@@ -691,4 +761,55 @@ def test_dashboard_rbac_authorization_and_permission_enforcement(
                 assert sa_client.get("/api/v1/dashboard/summary").status_code == 200
                 assert sa_client.get("/api/v1/dashboard/team").status_code == 200
     finally:
+        _cleanup_dashboard_data(isolated_test_db)
+
+
+@pytest.mark.integration
+def test_dashboard_summary_remains_200_and_reports_unavailable_readiness_on_ml_failure(
+    isolated_test_db: TestDatabaseContext,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When ML artifact checksum fails, `/dashboard/summary` still returns 200 OK with `unavailable` readiness."""
+    import json
+    import shutil
+    from app.modules.classification.ml.pipeline import default_model_registry
+
+    _reset_limiter()
+    _cleanup_dashboard_data(isolated_test_db)
+    _seed_dashboard_dataset(isolated_test_db)
+
+    bad_manifest = tmp_path / "manifest.json"
+    raw_manifest = json.loads(
+        (settings.ML_ARTIFACTS_DIR / "manifest.json").read_text(encoding="utf-8")
+    )
+    raw_manifest["pipeline"]["sha256"] = "a" * 64
+    model_dir = tmp_path / "model_result"
+    model_dir.mkdir(parents=True)
+    shutil.copy2(
+        settings.ML_ARTIFACTS_DIR / "model_result" / "pipeline_aspirasi_ums.joblib",
+        model_dir / "pipeline_aspirasi_ums.joblib",
+    )
+    bad_manifest.write_text(json.dumps(raw_manifest), encoding="utf-8")
+
+    monkeypatch.setattr(settings, "ML_MANIFEST_PATH", str(bad_manifest))
+    monkeypatch.setattr(settings, "ML_VERIFY_CHECKSUMS", True)
+
+    app = isolated_test_db.create_app()
+    try:
+        with TestClient(app) as client:
+            _login(client, settings.SEED_COORDINATOR_EMAIL, settings.SEED_COORDINATOR_PASSWORD)
+            res = client.get("/api/v1/dashboard/summary")
+            assert res.status_code == 200, res.text
+            body = res.json()
+            readiness = body["ml_readiness"]
+            assert readiness["state"] == "unavailable"
+            assert readiness["error_code"] == "CHECKSUM_MISMATCH"
+            assert readiness["checksum_verified"] is False
+            assert readiness["checked_at"] is not None
+            # Must never leak filesystem paths or full SHA-256 digests
+            assert str(tmp_path) not in res.text
+            assert ("a" * 64) not in res.text
+    finally:
+        default_model_registry.unload()
         _cleanup_dashboard_data(isolated_test_db)

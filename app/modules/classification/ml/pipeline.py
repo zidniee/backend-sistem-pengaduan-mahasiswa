@@ -1,6 +1,6 @@
 """Runtime ML pipeline runner and thread-safe lifecycle registry for FastAPI."""
 
-import re
+from datetime import datetime, timezone
 import threading
 from typing import Any, Dict, Optional, Tuple
 
@@ -20,13 +20,12 @@ from app.modules.classification.ml.predictor import (
 )
 from app.modules.classification.ml.preprocessing import (
     IndonesianTextPreprocessor,
-    combine_aspiration_text,
+    anonymize_text,
+    preprocess_raw_experiment_text,
 )
 from app.modules.classification.models import StatusInferensiML
 
 logger = get_logger(__name__)
-
-_WHITESPACE_RE = re.compile(r"\s+")
 
 
 class LinearSvmPipeline:
@@ -37,21 +36,18 @@ class LinearSvmPipeline:
         self.preprocessor = IndonesianTextPreprocessor(bundle.preprocessing_config)
 
     def _prepare_inference_text(self, judul: Optional[str], isi: Optional[str]) -> tuple[str, int]:
+        # Scrub inline student PII (NIM, email, phone/WA, URL, long IDs) in-memory before vectorization
         if self.bundle.preprocessing_mode == "experiment_raw":
-            combined = combine_aspiration_text(
+            return preprocess_raw_experiment_text(
                 judul,
                 isi,
                 title_repeat=self.bundle.preprocessing_config.title_repeat,
+                anonymize_pii=True,
             )
-            normalized = _WHITESPACE_RE.sub(" ", combined).strip()
-            if not normalized:
-                return "", 0
-            tokens = [t for t in re.findall(r"\w+", normalized) if len(t) >= 1]
-            if not tokens:
-                return "", 0
-            return normalized, len(tokens)
 
-        cleaned = self.preprocessor.preprocess_aspiration(judul, isi)
+        anon_j = anonymize_text(judul)
+        anon_i = anonymize_text(isi)
+        cleaned = self.preprocessor.preprocess_aspiration(anon_j.text, anon_i.text)
         tokens = cleaned.split() if cleaned else []
         return cleaned, len(tokens)
 
@@ -147,6 +143,7 @@ class ModelRegistry:
             vectorizer_loaded=False,
         )
         self._pipeline: Optional[LinearSvmPipeline] = None
+        self._checked_at: Optional[datetime] = None
 
     @property
     def state(self) -> ModelLoadState:
@@ -170,9 +167,11 @@ class ModelRegistry:
         """Load and validate artifacts into memory without blocking application startup."""
         report = ArtifactLoader.load(paths)
         pipeline = LinearSvmPipeline(report.bundle) if report.bundle is not None else None
+        checked_at = datetime.now(timezone.utc)
         with self._lock:
             self._report = report
             self._pipeline = pipeline
+            self._checked_at = checked_at
 
         if report.state == ModelLoadState.READY:
             logger.info(
@@ -203,6 +202,7 @@ class ModelRegistry:
         """Clear in-memory model references cleanly during shutdown or reload."""
         with self._lock:
             self._pipeline = None
+            self._checked_at = datetime.now(timezone.utc)
             self._report = ArtifactLoadReport(
                 state=ModelLoadState.NOT_LOADED,
                 model_version=None,
@@ -241,6 +241,13 @@ class ModelRegistry:
                 "manifest_present": rep.manifest_present,
                 "vectorizer_loaded": rep.vectorizer_loaded,
                 "error_code": rep.error_code,
+                "bundle_format": rep.bundle_format,
+                "preprocessing_mode": rep.preprocessing_mode,
+                "checksum_verified": bool(rep.checksum_verified),
+                "sklearn_compatible": bool(rep.sklearn_compatible),
+                "sklearn_version": rep.sklearn_version,
+                "checked_at": self._checked_at,
+                "warnings": list(rep.warnings),
                 "targets": {
                     name: {
                         "enabled": st.enabled,

@@ -115,6 +115,16 @@ class ArtifactDependenciesSpec(BaseModel):
     pysastrawi_installed: bool = True
 
 
+class UnifiedPipelineArtifactSpec(BaseModel):
+    """Manifest specification for a unified scikit-learn Pipeline (`tfidf` + `MultiOutputClassifier`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    artifact_file: str = Field(..., min_length=1, max_length=255)
+    sha256: Optional[str] = Field(default=None, min_length=64, max_length=64)
+    vocabulary_size: Optional[int] = Field(default=None, ge=1)
+
+
 class VectorizerArtifactSpec(BaseModel):
     """Manifest specification for the shared TF-IDF vectorizer artifact."""
 
@@ -138,16 +148,13 @@ class TargetArtifactSpec(BaseModel):
 
     @model_validator(mode="after")
     def validate_enabled_requirements(self) -> "TargetArtifactSpec":
-        if self.enabled:
-            if not self.artifact_file or not self.artifact_file.strip():
-                raise ValueError("Target aktif wajib menyertakan artifact_file.")
-            if len(self.classes) < 2:
-                raise ValueError("Target aktif LinearSVC minimal memiliki 2 kelas diskret.")
+        if self.enabled and len(self.classes) < 2:
+            raise ValueError("Target aktif LinearSVC minimal memiliki 2 kelas diskret.")
         return self
 
 
 class TargetBundleSpec(BaseModel):
-    """Explicit target heads: kategori, urgensi, and gated optional unit_tujuan (O-02 OPEN)."""
+    """Explicit target heads: kategori, urgensi, and unit_tujuan."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -156,7 +163,7 @@ class TargetBundleSpec(BaseModel):
     unit_tujuan: TargetArtifactSpec = Field(
         default_factory=lambda: TargetArtifactSpec(
             enabled=False,
-            notes="Gated until O-02 (daftar resmi unit tujuan & aturan routing) is decided.",
+            notes="Target unit_tujuan belum diaktifkan pada bundle ini.",
         )
     )
 
@@ -173,18 +180,22 @@ class TargetBundleSpec(BaseModel):
 
 
 class ModelArtifactManifest(BaseModel):
-    """Canonical manifest schema for a Linear SVM + TF-IDF artifact bundle (`ml/manifest.json`)."""
+    """Canonical manifest schema for a Linear SVM + TF-IDF artifact bundle (`artifacts/manifest.json`)."""
 
     model_config = ConfigDict(extra="forbid")
 
     schema_version: Literal["1.0"] = ARTIFACT_SCHEMA_VERSION
+    bundle_format: Literal["split_artifacts", "unified_pipeline"] = "split_artifacts"
     model_version: str = Field(..., min_length=1, max_length=50)
     algorithm: Literal["linear_svm_tfidf"] = "linear_svm_tfidf"
     confidence_score_enabled: Literal[False] = False
+    preprocessing_mode: Literal["sastrawi_v1", "experiment_raw"] = "sastrawi_v1"
     trained_at: datetime
     preprocessing: ManifestPreprocessingSpec
     dependencies: ArtifactDependenciesSpec
-    vectorizer: VectorizerArtifactSpec
+    compatible_sklearn_versions: List[str] = Field(default_factory=list)
+    pipeline: Optional[UnifiedPipelineArtifactSpec] = None
+    vectorizer: Optional[VectorizerArtifactSpec] = None
     targets: TargetBundleSpec
 
     @field_validator("model_version")
@@ -194,6 +205,22 @@ class ModelArtifactManifest(BaseModel):
         if not cleaned:
             raise ValueError("model_version tidak boleh kosong.")
         return cleaned
+
+    @model_validator(mode="after")
+    def validate_bundle_layout(self) -> "ModelArtifactManifest":
+        if self.bundle_format == "unified_pipeline":
+            if self.pipeline is None:
+                raise ValueError("Manifest unified_pipeline wajib menyertakan bagian 'pipeline'.")
+        else:
+            if self.vectorizer is None:
+                raise ValueError("Manifest split_artifacts wajib menyertakan bagian 'vectorizer'.")
+            for target_name in ("kategori", "urgensi", "unit_tujuan"):
+                spec: TargetArtifactSpec = getattr(self.targets, target_name)
+                if spec.enabled and (not spec.artifact_file or not spec.artifact_file.strip()):
+                    raise ValueError(
+                        f"Target aktif '{target_name}' pada split_artifacts wajib menyertakan artifact_file."
+                    )
+        return self
 
 
 # ===========================================================================
@@ -277,6 +304,12 @@ class ArtifactLoadReport:
     error_code: Optional[str] = None
     error_detail: Optional[str] = None
     bundle: Optional[LoadedArtifactBundle] = None
+    bundle_format: Optional[str] = None
+    preprocessing_mode: Optional[str] = None
+    checksum_verified: bool = False
+    sklearn_compatible: bool = True
+    sklearn_version: Optional[str] = None
+    warnings: Tuple[str, ...] = ()
 
 
 def collect_runtime_dependencies() -> ArtifactDependenciesSpec:
@@ -327,24 +360,57 @@ def _resolve_manifest_relative_file(base_dir: Path, artifact_file: str) -> Path:
     return resolved_target
 
 
+def _check_sklearn_compatibility(manifest: ModelArtifactManifest) -> None:
+    """Verify runtime scikit-learn version matches manifest compatibility constraints when declared."""
+    if not manifest.compatible_sklearn_versions:
+        return
+    runtime_ver = collect_runtime_dependencies().scikit_learn_version
+    for pattern in manifest.compatible_sklearn_versions:
+        pat = pattern.strip()
+        if not pat:
+            continue
+        if pat.endswith(".*"):
+            prefix = pat[:-1]  # keep trailing dot, e.g., "1.9."
+            if runtime_ver.startswith(prefix):
+                return
+        elif runtime_ver == pat:
+            return
+    raise ArtifactValidationError(
+        "SKLEARN_VERSION_INCOMPATIBLE",
+        (
+            f"Versi scikit-learn runtime '{runtime_ver}' tidak cocok dengan daftar kompatibilitas manifest "
+            f"{manifest.compatible_sklearn_versions}."
+        ),
+    )
+
+
 def _load_joblib_with_integrity(
     file_path: Path,
     *,
     expected_sha256: Optional[str],
     verify_checksums: bool,
+    require_checksum_when_verifying: bool = False,
+    warnings_sink: Optional[List[str]] = None,
 ) -> Any:
     if not file_path.is_file():
         raise ArtifactValidationError(
             "ARTIFACT_MISSING",
             f"File artifact tidak ditemukan: {file_path.name}",
         )
-    if verify_checksums and expected_sha256:
-        actual = compute_file_sha256(file_path)
-        if actual.lower() != expected_sha256.lower():
-            raise ArtifactValidationError(
-                "CHECKSUM_MISMATCH",
-                f"Checksum SHA-256 artifact '{file_path.name}' tidak cocok dengan manifest.",
-            )
+    if verify_checksums:
+        if not expected_sha256:
+            if require_checksum_when_verifying:
+                raise ArtifactValidationError(
+                    "CHECKSUM_MISSING",
+                    f"Checksum SHA-256 untuk artifact '{file_path.name}' wajib tercantum pada manifest.",
+                )
+        else:
+            actual = compute_file_sha256(file_path)
+            if actual.lower() != expected_sha256.lower():
+                raise ArtifactValidationError(
+                    "CHECKSUM_MISMATCH",
+                    f"Checksum SHA-256 artifact '{file_path.name}' tidak cocok dengan manifest.",
+                )
     try:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always", InconsistentVersionWarning)
@@ -353,6 +419,8 @@ def _load_joblib_with_integrity(
             str(w.message) for w in caught if issubclass(w.category, InconsistentVersionWarning)
         ]
         if version_warnings:
+            if warnings_sink is not None and "SKLEARN_INCONSISTENT_VERSION_WARNING" not in warnings_sink:
+                warnings_sink.append("SKLEARN_INCONSISTENT_VERSION_WARNING")
             logger.warning(
                 "Sklearn version mismatch detected while loading '%s' (count=%d); verify compatibility.",
                 file_path.name,
@@ -521,11 +589,14 @@ class ArtifactLoader:
         assert paths.pipeline_path is not None
         pipeline_path = paths.pipeline_path
         model_version = f"pipeline-{pipeline_path.stem}"
+        runtime_sklearn = collect_runtime_dependencies().scikit_learn_version
+        warnings_list: List[str] = ["UNMANIFESTED_PIPELINE_CHECKSUM_SKIPPED"]
         try:
             raw_obj = _load_joblib_with_integrity(
                 pipeline_path,
                 expected_sha256=None,
                 verify_checksums=False,
+                warnings_sink=warnings_list,
             )
             if not isinstance(raw_obj, Pipeline):
                 raise ArtifactValidationError(
@@ -555,6 +626,12 @@ class ArtifactLoader:
                 vectorizer_loaded=False,
                 error_code=exc.code,
                 error_detail=exc.message,
+                bundle_format="unversioned_unified",
+                preprocessing_mode="experiment_raw",
+                checksum_verified=False,
+                sklearn_compatible=True,
+                sklearn_version=runtime_sklearn,
+                warnings=tuple(warnings_list),
             )
 
         target_statuses: Dict[str, TargetLoadStatus] = {}
@@ -627,10 +704,16 @@ class ArtifactLoader:
             target_statuses=target_statuses,
             preprocessing_mode="experiment_raw",
             calibrated_targets=tuple(calibrated_targets),
+            bundle_format="unversioned_unified",
+            checksum_verified=False,
+            sklearn_compatible="SKLEARN_INCONSISTENT_VERSION_WARNING" not in warnings_list,
+            sklearn_version=runtime_sklearn,
+            warnings=tuple(warnings_list),
         )
 
     @classmethod
     def _load_from_manifest(cls, paths: ArtifactPaths) -> ArtifactLoadReport:
+        runtime_sklearn = collect_runtime_dependencies().scikit_learn_version
         try:
             raw_json = json.loads(paths.manifest_path.read_text(encoding="utf-8"))
             manifest = ModelArtifactManifest.model_validate(raw_json)
@@ -642,15 +725,28 @@ class ArtifactLoader:
                 vectorizer_loaded=False,
                 error_code="MANIFEST_INVALID",
                 error_detail=f"Manifest artifact tidak valid: {type(exc).__name__}",
+                sklearn_compatible=False,
+                sklearn_version=runtime_sklearn,
+                warnings=("MANIFEST_INVALID",),
             )
 
+        if manifest.bundle_format == "unified_pipeline":
+            return cls._load_unified_pipeline_from_manifest(paths, manifest)
+
+        assert manifest.vectorizer is not None
         base_dir = paths.manifest_path.parent
+        warnings_list: List[str] = []
+        if not paths.verify_checksums:
+            warnings_list.append("CHECKSUM_VERIFICATION_DISABLED")
         try:
+            _check_sklearn_compatibility(manifest)
             vec_path = _resolve_manifest_relative_file(base_dir, manifest.vectorizer.artifact_file)
             vec_obj = _load_joblib_with_integrity(
                 vec_path,
                 expected_sha256=manifest.vectorizer.sha256,
                 verify_checksums=paths.verify_checksums,
+                require_checksum_when_verifying=True,
+                warnings_sink=warnings_list,
             )
             vectorizer = validate_tfidf_vectorizer(vec_obj)
             vocab_size = len(vectorizer.vocabulary_)
@@ -670,6 +766,12 @@ class ArtifactLoader:
                 vectorizer_loaded=False,
                 error_code=exc.code,
                 error_detail=exc.message,
+                bundle_format=manifest.bundle_format,
+                preprocessing_mode=manifest.preprocessing_mode,
+                checksum_verified=False,
+                sklearn_compatible=exc.code != "SKLEARN_VERSION_INCOMPATIBLE",
+                sklearn_version=runtime_sklearn,
+                warnings=tuple(warnings_list),
             )
 
         target_statuses: Dict[str, TargetLoadStatus] = {}
@@ -684,6 +786,7 @@ class ArtifactLoader:
             ("urgensi", manifest.targets.urgensi, CANONICAL_URGENCY_LABELS, True),
             ("unit_tujuan", manifest.targets.unit_tujuan, None, paths.enable_target_unit),
         )
+        all_targets_verified = paths.verify_checksums
         for target_name, spec, allowed_labels, runtime_allowed in target_specs:
             if not runtime_allowed:
                 target_statuses[target_name] = TargetLoadStatus(
@@ -691,7 +794,7 @@ class ArtifactLoader:
                     enabled=False,
                     loaded=False,
                     error_code="TARGET_DISABLED_OPEN_O02",
-                    error_detail="Target unit_tujuan dinonaktifkan hingga keputusan O-02 ditetapkan.",
+                    error_detail="Target unit_tujuan dinonaktifkan oleh konfigurasi runtime.",
                 )
                 continue
             if not spec.enabled or not spec.artifact_file:
@@ -709,6 +812,8 @@ class ArtifactLoader:
                     model_path,
                     expected_sha256=spec.sha256,
                     verify_checksums=paths.verify_checksums,
+                    require_checksum_when_verifying=True,
+                    warnings_sink=warnings_list,
                 )
                 est = validate_linear_svm_estimator(
                     raw_est,
@@ -725,6 +830,8 @@ class ArtifactLoader:
                     classes_count=len(est.classes_),
                 )
             except ArtifactValidationError as exc:
+                all_targets_verified = False
+                warnings_list.append(f"TARGET_FAILED:{target_name}:{exc.code}")
                 target_statuses[target_name] = TargetLoadStatus(
                     target=target_name,
                     enabled=True,
@@ -741,11 +848,164 @@ class ArtifactLoader:
             vectorizer=vectorizer,
             loaded_models=loaded_models,
             target_statuses=target_statuses,
+            preprocessing_mode=manifest.preprocessing_mode,
+            bundle_format=manifest.bundle_format,
+            checksum_verified=bool(all_targets_verified),
+            sklearn_compatible="SKLEARN_INCONSISTENT_VERSION_WARNING" not in warnings_list,
+            sklearn_version=runtime_sklearn,
+            warnings=tuple(warnings_list),
+        )
+
+    @classmethod
+    def _load_unified_pipeline_from_manifest(
+        cls,
+        paths: ArtifactPaths,
+        manifest: ModelArtifactManifest,
+    ) -> ArtifactLoadReport:
+        assert manifest.pipeline is not None
+        base_dir = paths.manifest_path.parent
+        runtime_sklearn = collect_runtime_dependencies().scikit_learn_version
+        warnings_list: List[str] = []
+        if not paths.verify_checksums:
+            warnings_list.append("CHECKSUM_VERIFICATION_DISABLED")
+        try:
+            _check_sklearn_compatibility(manifest)
+            pipeline_path = _resolve_manifest_relative_file(
+                base_dir,
+                manifest.pipeline.artifact_file,
+            )
+            raw_obj = _load_joblib_with_integrity(
+                pipeline_path,
+                expected_sha256=manifest.pipeline.sha256,
+                verify_checksums=paths.verify_checksums,
+                require_checksum_when_verifying=True,
+                warnings_sink=warnings_list,
+            )
+            if not isinstance(raw_obj, Pipeline):
+                raise ArtifactValidationError(
+                    "PIPELINE_TYPE_INVALID",
+                    f"Artifact wajib bertipe sklearn.pipeline.Pipeline, ditemukan {type(raw_obj).__name__}.",
+                )
+            if "tfidf" not in raw_obj.named_steps or "clf" not in raw_obj.named_steps:
+                raise ArtifactValidationError(
+                    "PIPELINE_STEPS_INVALID",
+                    "Pipeline wajib memiliki step 'tfidf' dan 'clf'.",
+                )
+            vectorizer = validate_tfidf_vectorizer(raw_obj.named_steps["tfidf"])
+            vocab_size = len(vectorizer.vocabulary_)
+            if (
+                manifest.pipeline.vocabulary_size is not None
+                and vocab_size != manifest.pipeline.vocabulary_size
+            ):
+                raise ArtifactValidationError(
+                    "VOCABULARY_SIZE_MISMATCH",
+                    "Ukuran vocabulary TF-IDF pada unified pipeline tidak cocok dengan manifest.",
+                )
+
+            clf = raw_obj.named_steps["clf"]
+            estimators = getattr(clf, "estimators_", None)
+            if not isinstance(clf, MultiOutputClassifier) or not estimators or len(estimators) != 3:
+                raise ArtifactValidationError(
+                    "PIPELINE_CLF_INVALID",
+                    "Step 'clf' wajib berupa MultiOutputClassifier yang sudah fit dengan 3 estimator target.",
+                )
+        except ArtifactValidationError as exc:
+            return ArtifactLoadReport(
+                state=ModelLoadState.UNAVAILABLE,
+                model_version=manifest.model_version,
+                manifest_present=True,
+                vectorizer_loaded=False,
+                error_code=exc.code,
+                error_detail=exc.message,
+                bundle_format=manifest.bundle_format,
+                preprocessing_mode=manifest.preprocessing_mode,
+                checksum_verified=False,
+                sklearn_compatible=exc.code != "SKLEARN_VERSION_INCOMPATIBLE",
+                sklearn_version=runtime_sklearn,
+                warnings=tuple(warnings_list),
+            )
+
+        target_statuses: Dict[str, TargetLoadStatus] = {}
+        loaded_models: Dict[str, Optional[Any]] = {
+            "kategori": None,
+            "urgensi": None,
+            "unit_tujuan": None,
+        }
+        calibrated_targets: List[str] = []
+
+        specs = (
+            ("kategori", estimators[0], manifest.targets.kategori, None, True),
+            ("urgensi", estimators[1], manifest.targets.urgensi, CANONICAL_URGENCY_LABELS, True),
+            ("unit_tujuan", estimators[2], manifest.targets.unit_tujuan, None, paths.enable_target_unit),
+        )
+        for target_name, raw_est, spec, allowed_labels, runtime_allowed in specs:
+            if not runtime_allowed:
+                target_statuses[target_name] = TargetLoadStatus(
+                    target=target_name,
+                    enabled=False,
+                    loaded=False,
+                    error_code="TARGET_DISABLED_OPEN_O02",
+                    error_detail="Target unit_tujuan dinonaktifkan oleh konfigurasi runtime.",
+                )
+                continue
+            if not spec.enabled:
+                target_statuses[target_name] = TargetLoadStatus(
+                    target=target_name,
+                    enabled=False,
+                    loaded=False,
+                    error_code="TARGET_DISABLED",
+                    error_detail=f"Target '{target_name}' belum diaktifkan pada manifest.",
+                )
+                continue
+            try:
+                est, is_cal = validate_linear_svm_head(
+                    raw_est,
+                    expected_n_features=vocab_size,
+                    target_name=target_name,
+                    expected_classes=spec.classes,
+                    allowed_classes=allowed_labels,
+                )
+                loaded_models[target_name] = est
+                if is_cal:
+                    calibrated_targets.append(target_name)
+                target_statuses[target_name] = TargetLoadStatus(
+                    target=target_name,
+                    enabled=True,
+                    loaded=True,
+                    classes_count=len(est.classes_),
+                    calibrated=is_cal,
+                )
+            except ArtifactValidationError as exc:
+                warnings_list.append(f"TARGET_FAILED:{target_name}:{exc.code}")
+                target_statuses[target_name] = TargetLoadStatus(
+                    target=target_name,
+                    enabled=True,
+                    loaded=False,
+                    error_code=exc.code,
+                    error_detail=exc.message,
+                )
+
+        return cls._finalize_report(
+            model_version=manifest.model_version,
+            manifest_present=True,
+            manifest=manifest,
+            preprocessing_config=manifest.preprocessing.to_config(),
+            vectorizer=vectorizer,
+            loaded_models=loaded_models,
+            target_statuses=target_statuses,
+            preprocessing_mode=manifest.preprocessing_mode,
+            calibrated_targets=tuple(calibrated_targets),
+            bundle_format=manifest.bundle_format,
+            checksum_verified=bool(paths.verify_checksums),
+            sklearn_compatible="SKLEARN_INCONSISTENT_VERSION_WARNING" not in warnings_list,
+            sklearn_version=runtime_sklearn,
+            warnings=tuple(warnings_list),
         )
 
     @classmethod
     def _load_without_manifest(cls, paths: ArtifactPaths) -> ArtifactLoadReport:
         """Fallback loader when `.joblib` files exist without `manifest.json` (strictly validated)."""
+        runtime_sklearn = collect_runtime_dependencies().scikit_learn_version
         if not paths.tfidf_path.is_file():
             return ArtifactLoadReport(
                 state=ModelLoadState.UNAVAILABLE,
@@ -754,13 +1014,17 @@ class ArtifactLoader:
                 vectorizer_loaded=False,
                 error_code="ARTIFACT_MISSING",
                 error_detail="Artefak TF-IDF / manifest belum tersedia pada direktori model.",
+                sklearn_compatible=True,
+                sklearn_version=runtime_sklearn,
             )
 
+        warnings_list: List[str] = ["UNMANIFESTED_CHECKSUM_SKIPPED"]
         try:
             vec_obj = _load_joblib_with_integrity(
                 paths.tfidf_path,
                 expected_sha256=None,
                 verify_checksums=False,
+                warnings_sink=warnings_list,
             )
             vectorizer = validate_tfidf_vectorizer(vec_obj)
             vocab_size = len(vectorizer.vocabulary_)
@@ -772,6 +1036,10 @@ class ArtifactLoader:
                 vectorizer_loaded=False,
                 error_code=exc.code,
                 error_detail=exc.message,
+                bundle_format="split_artifacts",
+                sklearn_compatible=True,
+                sklearn_version=runtime_sklearn,
+                warnings=tuple(warnings_list),
             )
 
         target_statuses: Dict[str, TargetLoadStatus] = {}
@@ -841,6 +1109,11 @@ class ArtifactLoader:
             vectorizer=vectorizer,
             loaded_models=loaded_models,
             target_statuses=target_statuses,
+            bundle_format="split_artifacts",
+            checksum_verified=False,
+            sklearn_compatible="SKLEARN_INCONSISTENT_VERSION_WARNING" not in warnings_list,
+            sklearn_version=runtime_sklearn,
+            warnings=tuple(warnings_list),
         )
 
     @staticmethod
@@ -855,7 +1128,13 @@ class ArtifactLoader:
         target_statuses: Dict[str, TargetLoadStatus],
         preprocessing_mode: Literal["sastrawi_v1", "experiment_raw"] = "sastrawi_v1",
         calibrated_targets: Tuple[str, ...] = (),
+        bundle_format: Optional[str] = None,
+        checksum_verified: bool = False,
+        sklearn_compatible: bool = True,
+        sklearn_version: Optional[str] = None,
+        warnings: Tuple[str, ...] = (),
     ) -> ArtifactLoadReport:
+        resolved_sklearn = sklearn_version or collect_runtime_dependencies().scikit_learn_version
         loaded_count = sum(1 for est in loaded_models.values() if est is not None)
         if loaded_count == 0:
             return ArtifactLoadReport(
@@ -867,6 +1146,12 @@ class ArtifactLoader:
                 error_code="NO_ACTIVE_CLASSIFIER",
                 error_detail="Tidak ada model LinearSVC target yang berhasil dimuat.",
                 bundle=None,
+                bundle_format=bundle_format,
+                preprocessing_mode=preprocessing_mode,
+                checksum_verified=checksum_verified,
+                sklearn_compatible=sklearn_compatible,
+                sklearn_version=resolved_sklearn,
+                warnings=warnings,
             )
 
         def _extract_classes(est: Optional[Any]) -> Tuple[str, ...]:
@@ -914,4 +1199,10 @@ class ArtifactLoader:
                 else "Sebagian target klasifikasi belum tersedia atau gagal dimuat."
             ),
             bundle=bundle,
+            bundle_format=bundle_format,
+            preprocessing_mode=preprocessing_mode,
+            checksum_verified=checksum_verified,
+            sklearn_compatible=sklearn_compatible,
+            sklearn_version=resolved_sklearn,
+            warnings=warnings,
         )

@@ -476,6 +476,27 @@ def test_e2e_full_chain_public_submit_to_close_tracking_attachments_and_kpi(
             assert val_body["prediksi_ml_terbaru"]["status_validasi"] == "corrected"
             assert val_body["validation"]["validator"]["id"] == ids["koordinator"]
 
+            # Detail item exposes actual `unit_tujuan_id` & Dashboard summary reflects real readiness + ML previews
+            r_det_after_val = koor_client.get(f"/api/v1/dashboard/aspirations/{asp_a_id}")
+            assert r_det_after_val.status_code == 200
+            assert r_det_after_val.json()["item"]["unit_tujuan_id"] is not None
+            assert r_det_after_val.json()["item"]["unit_tujuan"] == final_unit
+
+            r_dash_sum = koor_client.get("/api/v1/dashboard/summary")
+            assert r_dash_sum.status_code == 200, r_dash_sum.text
+            dash_sum = r_dash_sum.json()
+            assert dash_sum["ml_readiness"]["state"] == "ready"
+            assert dash_sum["ml_readiness"]["manifest_present"] is True
+            assert dash_sum["ml_readiness"]["checksum_verified"] is True
+            assert dash_sum["ml_readiness"]["sklearn_compatible"] is True
+            assert dash_sum["ml_readiness"]["bundle_format"] == "unified_pipeline"
+            assert dash_sum["ml_readiness"]["preprocessing_mode"] == "experiment_raw"
+            assert dash_sum["ml_readiness"]["checked_at"] is not None
+            assert len(dash_sum["prediksi_ml_terbaru"]) >= 2
+            assert len(dash_sum["validasi_ml_terbaru"]) >= 1
+            assert dash_sum["validasi_ml_terbaru"][0]["keputusan"] == "corrected"
+            assert len(dash_sum["distribusi_prediksi_ml"]["kategori"]) >= 1
+
             # Intake cycle: request_info -> reopen_verification -> accept (is_publik=True)
             r_req = koor_client.patch(
                 f"/api/v1/dashboard/aspirations/{asp_a_id}",

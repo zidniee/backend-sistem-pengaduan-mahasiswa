@@ -193,6 +193,13 @@ class ClassificationService:
             manifest_present=bool(snap.get("manifest_present", False)),
             vectorizer_loaded=bool(snap.get("vectorizer_loaded", False)),
             error_code=snap.get("error_code"),
+            bundle_format=snap.get("bundle_format"),
+            preprocessing_mode=snap.get("preprocessing_mode"),
+            checksum_verified=bool(snap.get("checksum_verified", False)),
+            sklearn_compatible=bool(snap.get("sklearn_compatible", True)),
+            sklearn_version=snap.get("sklearn_version"),
+            checked_at=snap.get("checked_at"),
+            warnings=list(snap.get("warnings") or []),
             targets=targets,
         )
 

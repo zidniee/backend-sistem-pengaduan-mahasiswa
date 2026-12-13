@@ -11,7 +11,7 @@ import json
 import re
 import threading
 import unicodedata
-from typing import Iterable, List, Optional, Sequence
+from typing import Iterable, List, Optional, Sequence, Tuple
 
 from Sastrawi.Stemmer.StemmerFactory import StemmerFactory
 from Sastrawi.StopWordRemover.StopWordRemoverFactory import StopWordRemoverFactory
@@ -19,10 +19,86 @@ from Sastrawi.StopWordRemover.StopWordRemoverFactory import StopWordRemoverFacto
 PREPROCESSING_PIPELINE_VERSION = "id-tfidf-svm-v1"
 
 _URL_PATTERN = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+_UMS_EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+\-]+@student\.ums\.ac\.id\b", re.IGNORECASE)
 _EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
+# Indonesian mobile / WhatsApp numbers: 08xx, +628xx, 628xx (with optional dashes/spaces)
+_PHONE_ID_PATTERN = re.compile(r"(?<!\d)(?:\+?62|0)[\s\-]?8[1-9](?:[\s\-]?\d){7,11}(?!\d)")
+# UMS student NIM format (e.g., L200230001, C100230042, A410220123)
+_UMS_NIM_PATTERN = re.compile(r"\b[A-Za-z]{1,2}\d{8,10}\b")
+# Indonesian NIK / long numeric IDs (12-18 digits)
+_LONG_NUMERIC_ID_PATTERN = re.compile(r"\b\d{12,18}\b")
 _NON_ALPHA_PATTERN = re.compile(r"[^a-z\s]+")
 _NON_ALNUM_PATTERN = re.compile(r"[^a-z0-9\s]+")
 _MULTISPACE_PATTERN = re.compile(r"\s+")
+
+
+@dataclass(frozen=True)
+class AnonymizationResult:
+    """Sanitized text and non-sensitive counts of redacted inline PII entities."""
+
+    text: str
+    ums_emails_redacted: int = 0
+    general_emails_redacted: int = 0
+    urls_redacted: int = 0
+    phones_redacted: int = 0
+    nims_redacted: int = 0
+    id_numbers_redacted: int = 0
+
+    @property
+    def total_redactions(self) -> int:
+        return (
+            self.ums_emails_redacted
+            + self.general_emails_redacted
+            + self.urls_redacted
+            + self.phones_redacted
+            + self.nims_redacted
+            + self.id_numbers_redacted
+        )
+
+
+def anonymize_text(raw_text: Optional[str]) -> AnonymizationResult:
+    """Scrub inline student PII (NIM, email, phone/WA, URL, long numeric IDs) in-memory before ML."""
+    if not raw_text or not isinstance(raw_text, str):
+        return AnonymizationResult(text="")
+
+    text = raw_text
+    text, ums_email_n = _UMS_EMAIL_PATTERN.subn(" ", text)
+    text, gen_email_n = _EMAIL_PATTERN.subn(" ", text)
+    text, url_n = _URL_PATTERN.subn(" ", text)
+    text, phone_n = _PHONE_ID_PATTERN.subn(" ", text)
+    text, nim_n = _UMS_NIM_PATTERN.subn(" ", text)
+    text, id_num_n = _LONG_NUMERIC_ID_PATTERN.subn(" ", text)
+    text = _MULTISPACE_PATTERN.sub(" ", text).strip()
+
+    return AnonymizationResult(
+        text=text,
+        ums_emails_redacted=ums_email_n,
+        general_emails_redacted=gen_email_n,
+        urls_redacted=url_n,
+        phones_redacted=phone_n,
+        nims_redacted=nim_n,
+        id_numbers_redacted=id_num_n,
+    )
+
+
+def preprocess_raw_experiment_text(
+    judul: Optional[str],
+    isi: Optional[str],
+    *,
+    title_repeat: int = 1,
+    anonymize_pii: bool = True,
+) -> Tuple[str, int]:
+    """Prepare text for `experiment_raw` parity with inline PII anonymization before TF-IDF."""
+    clean_judul = anonymize_text(judul).text if anonymize_pii else (judul or "").strip()
+    clean_isi = anonymize_text(isi).text if anonymize_pii else (isi or "").strip()
+    combined = combine_aspiration_text(clean_judul, clean_isi, title_repeat=title_repeat)
+    normalized = _MULTISPACE_PATTERN.sub(" ", combined).strip()
+    if not normalized:
+        return "", 0
+    tokens = [t for t in re.findall(r"\w+", normalized) if len(t) >= 1]
+    if not tokens:
+        return "", 0
+    return normalized, len(tokens)
 
 _STEMMER_LOCK = threading.Lock()
 _SHARED_STEMMER = None

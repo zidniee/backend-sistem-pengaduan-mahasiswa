@@ -80,6 +80,9 @@ class WorkflowRepository:
             selectinload(Aspirasi.riwayat_penugasan).selectinload(RiwayatPenugasan.pic_baru),
             selectinload(Aspirasi.riwayat_penugasan).selectinload(RiwayatPenugasan.ditugaskan_oleh),
             selectinload(Aspirasi.prediksi_ml_history).selectinload(PrediksiML.prediksi_kategori),
+            selectinload(Aspirasi.prediksi_ml_history).selectinload(
+                PrediksiML.prediksi_unit_tujuan_ref
+            ),
             selectinload(Aspirasi.riwayat_validasi_klasifikasi).selectinload(
                 RiwayatValidasiKlasifikasi.pengguna
             ),

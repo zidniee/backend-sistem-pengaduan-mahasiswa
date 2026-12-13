@@ -1,7 +1,9 @@
 """Comprehensive Unit, Integration, and API tests for the final Linear SVM + TF-IDF pipeline artifact."""
 
 import asyncio
+import json
 from pathlib import Path
+import shutil
 from typing import Optional
 
 from fastapi.testclient import TestClient
@@ -107,8 +109,12 @@ def test_final_pipeline_artifact_loads_once_and_matches_experiment_parity() -> N
     report = registry.load_from_settings()
     try:
         assert report.state == ModelLoadState.READY
+        assert report.manifest_present is True
+        assert report.model_version == "pipeline-aspirasi-ums-mvp-v1"
         assert report.vectorizer_loaded is True
         assert report.error_code is None
+        assert report.bundle is not None
+        assert report.bundle.preprocessing_mode == "experiment_raw"
         assert report.targets["kategori"].loaded is True
         assert report.targets["kategori"].classes_count == 9
         assert report.targets["kategori"].calibrated is True
@@ -139,6 +145,28 @@ def test_final_pipeline_artifact_loads_once_and_matches_experiment_parity() -> N
         assert outcome.kategori_label == str(raw_pred[0])
         assert outcome.urgensi.value == str(raw_pred[1])
         assert outcome.unit_tujuan == str(raw_pred[2])
+
+        # Inline PII anonymization before vectorization: predictions and token count must be invariant to inline PII
+        pii_outcome = registry.predict(
+            f"{sample_judul} L200230099",
+            f"{sample_isi} l200230099@student.ums.ac.id 0812-3456-7890 https://example.com/foto 3311012345678901",
+        )
+        assert pii_outcome.status_inferensi == StatusInferensiML.BERHASIL
+        assert pii_outcome.kategori_label == outcome.kategori_label
+        assert pii_outcome.urgensi == outcome.urgensi
+        assert pii_outcome.unit_tujuan == outcome.unit_tujuan
+        assert pii_outcome.prob_kategori == outcome.prob_kategori
+        assert pii_outcome.prob_urgensi == outcome.prob_urgensi
+        assert pii_outcome.prob_unit_tujuan == outcome.prob_unit_tujuan
+        assert pii_outcome.preprocessed_token_count == outcome.preprocessed_token_count
+
+        # Text containing ONLY inline PII becomes empty after anonymization -> graceful GAGAL
+        pii_only_out = registry.predict(
+            "L200230099",
+            "l200230099@student.ums.ac.id +62 812-3456-7890 https://ums.ac.id",
+        )
+        assert pii_only_out.status_inferensi == StatusInferensiML.GAGAL
+        assert pii_only_out.failure_reason == "EMPTY_PREPROCESSED_TEXT"
 
         # Empty / whitespace / punctuation-only input handled gracefully without fallback labels
         for bad_judul, bad_isi in (("", ""), ("   ", "   "), ("!!! ???", "--- ..."), (None, None)):
@@ -223,6 +251,90 @@ def test_artifact_loader_handles_missing_and_incompatible_pipeline_cleanly(tmp_p
     assert rep_bad.targets["kategori"].error_code == "ESTIMATOR_TYPE_INVALID"
 
 
+@pytest.mark.unit
+def test_unified_pipeline_manifest_security_and_checksum_enforcement(tmp_path: Path) -> None:
+    """Unified manifest verifies SHA-256, rejects tampering/traversal/missing-checksum/sklearn-mismatch safely."""
+    manifest_src = settings.ML_ARTIFACTS_DIR / "manifest.json"
+    assert manifest_src.is_file()
+    raw_manifest = json.loads(manifest_src.read_text(encoding="utf-8"))
+
+    # Copy active pipeline into isolated tmp_path for safe tamper testing
+    bundle_dir = tmp_path / "unified_bundle"
+    model_dir = bundle_dir / "model_result"
+    model_dir.mkdir(parents=True)
+    copied_pipe = model_dir / "pipeline_aspirasi_ums.joblib"
+    shutil.copy2(_PIPELINE_FILE, copied_pipe)
+    manifest_file = bundle_dir / "manifest.json"
+
+    def _load_tmp(verify_checksums: bool = True):
+        return ArtifactLoader.load(
+            ArtifactPaths(
+                artifacts_dir=bundle_dir,
+                manifest_path=manifest_file,
+                tfidf_path=bundle_dir / "tfidf.joblib",
+                category_model_path=bundle_dir / "cat.joblib",
+                priority_model_path=bundle_dir / "urg.joblib",
+                target_unit_model_path=bundle_dir / "unit.joblib",
+                pipeline_path=copied_pipe,
+                enable_target_unit=True,
+                verify_checksums=verify_checksums,
+            )
+        )
+
+    # 1. Valid manifest loads READY
+    manifest_file.write_text(json.dumps(raw_manifest), encoding="utf-8")
+    ok_rep = _load_tmp(verify_checksums=True)
+    assert ok_rep.state == ModelLoadState.READY
+    assert ok_rep.manifest_present is True
+
+    # 2. Checksum mismatch -> UNAVAILABLE (CHECKSUM_MISMATCH)
+    bad_sha = json.loads(json.dumps(raw_manifest))
+    bad_sha["pipeline"]["sha256"] = "0" * 64
+    manifest_file.write_text(json.dumps(bad_sha), encoding="utf-8")
+    rep_sha = _load_tmp(verify_checksums=True)
+    assert rep_sha.state == ModelLoadState.UNAVAILABLE
+    assert rep_sha.error_code == "CHECKSUM_MISMATCH"
+
+    # 3. Missing checksum while verify_checksums=True -> UNAVAILABLE (CHECKSUM_MISSING)
+    no_sha = json.loads(json.dumps(raw_manifest))
+    no_sha["pipeline"]["sha256"] = None
+    manifest_file.write_text(json.dumps(no_sha), encoding="utf-8")
+    rep_nosha = _load_tmp(verify_checksums=True)
+    assert rep_nosha.state == ModelLoadState.UNAVAILABLE
+    assert rep_nosha.error_code == "CHECKSUM_MISSING"
+
+    # 4. Path traversal -> UNAVAILABLE (UNSAFE_ARTIFACT_PATH)
+    trav = json.loads(json.dumps(raw_manifest))
+    trav["pipeline"]["artifact_file"] = "../outside.joblib"
+    manifest_file.write_text(json.dumps(trav), encoding="utf-8")
+    rep_trav = _load_tmp(verify_checksums=True)
+    assert rep_trav.state == ModelLoadState.UNAVAILABLE
+    assert rep_trav.error_code == "UNSAFE_ARTIFACT_PATH"
+
+    # 5. Incompatible sklearn version -> UNAVAILABLE (SKLEARN_VERSION_INCOMPATIBLE)
+    bad_sk = json.loads(json.dumps(raw_manifest))
+    bad_sk["compatible_sklearn_versions"] = ["0.99.*"]
+    manifest_file.write_text(json.dumps(bad_sk), encoding="utf-8")
+    rep_sk = _load_tmp(verify_checksums=True)
+    assert rep_sk.state == ModelLoadState.UNAVAILABLE
+    assert rep_sk.error_code == "SKLEARN_VERSION_INCOMPATIBLE"
+
+    # 6. Class mismatch on target -> DEGRADED (kategori rejected, other heads still safe)
+    bad_cls = json.loads(json.dumps(raw_manifest))
+    bad_cls["targets"]["kategori"]["classes"] = ["Kelas A", "Kelas B"]
+    manifest_file.write_text(json.dumps(bad_cls), encoding="utf-8")
+    rep_cls = _load_tmp(verify_checksums=True)
+    assert rep_cls.state == ModelLoadState.DEGRADED
+    assert rep_cls.targets["kategori"].loaded is False
+    assert rep_cls.targets["kategori"].error_code == "MANIFEST_CLASSES_MISMATCH"
+
+    # 7. Corrupt manifest JSON -> UNAVAILABLE (MANIFEST_INVALID)
+    manifest_file.write_text("{corrupt-json", encoding="utf-8")
+    rep_corrupt = _load_tmp(verify_checksums=True)
+    assert rep_corrupt.state == ModelLoadState.UNAVAILABLE
+    assert rep_corrupt.error_code == "MANIFEST_INVALID"
+
+
 # ===========================================================================
 # 2. Integration & API Tests — End-to-End Pipeline + HITL + Workflow
 # ===========================================================================
@@ -301,6 +413,12 @@ def test_end_to_end_final_pipeline_submit_hitl_correction_and_case_promotion(
             assert cls_body["current_classification"]["kategori_id"] is None
             assert cls_body["current_classification"]["unit_tujuan"] is None
             assert cls_body["current_classification"]["is_human_validated"] is False
+            assert cls_body["model_readiness"]["state"] == "ready"
+            assert cls_body["model_readiness"]["checksum_verified"] is True
+            assert cls_body["model_readiness"]["sklearn_compatible"] is True
+            assert cls_body["model_readiness"]["bundle_format"] == "unified_pipeline"
+            assert cls_body["model_readiness"]["preprocessing_mode"] == "experiment_raw"
+            assert cls_body["model_readiness"]["checked_at"] is not None
 
             initial_pred_cat_id = pred["prediksi_kategori_id"]
             initial_pred_urg = pred["prediksi_urgensi"]
@@ -396,6 +514,66 @@ def test_end_to_end_final_pipeline_submit_hitl_correction_and_case_promotion(
             assert pred_row.prob_kategori is not None
             assert pred_row.prob_urgensi is not None
             assert pred_row.prob_unit_tujuan is not None
+
+        isolated_test_db.run_sync(_verify_db)
+    finally:
+        default_model_registry.unload()
+        _cleanup_ml_test_rows(isolated_test_db)
+
+
+@pytest.mark.integration
+def test_manifest_checksum_failure_never_blocks_startup_or_aspiration_submission(
+    isolated_test_db: TestDatabaseContext,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Tampered manifest/artifact degrades ML gracefully to UNAVAILABLE without failing startup or POST submit."""
+    _reset_limiter()
+    _cleanup_ml_test_rows(isolated_test_db)
+
+    bad_manifest = tmp_path / "manifest.json"
+    raw_manifest = json.loads(
+        (settings.ML_ARTIFACTS_DIR / "manifest.json").read_text(encoding="utf-8")
+    )
+    raw_manifest["pipeline"]["artifact_file"] = "model_result/pipeline_aspirasi_ums.joblib"
+    raw_manifest["pipeline"]["sha256"] = "f" * 64
+    model_dir = tmp_path / "model_result"
+    model_dir.mkdir(parents=True)
+    shutil.copy2(_PIPELINE_FILE, model_dir / "pipeline_aspirasi_ums.joblib")
+    bad_manifest.write_text(json.dumps(raw_manifest), encoding="utf-8")
+
+    monkeypatch.setattr(settings, "ML_MANIFEST_PATH", str(bad_manifest))
+    monkeypatch.setattr(settings, "ML_VERIFY_CHECKSUMS", True)
+
+    app = _build_test_app(isolated_test_db)
+    try:
+        with TestClient(app) as client:
+            # Startup succeeds non-blocking even though checksum failed
+            assert default_model_registry.state == ModelLoadState.UNAVAILABLE
+            assert default_model_registry.report.error_code == "CHECKSUM_MISMATCH"
+
+            r_sub = client.post(
+                "/api/v1/public/aspirations",
+                json={
+                    "judul": "Wi-Fi perpustakaan lambat saat jam kuliah",
+                    "isi": "Koneksi Wi-Fi sering terputus di ruang baca lantai 2.",
+                    "is_anonymous": True,
+                    "captcha_token": "valid-token",
+                },
+            )
+            assert r_sub.status_code == 201, r_sub.text
+            body = r_sub.json()
+            assert body["ml_status"] == "gagal"
+            asp_id = body["id"]
+
+        async def _verify_db(session: AsyncSession) -> None:
+            asp = (await session.execute(select(Aspirasi).where(Aspirasi.id == asp_id))).scalar_one()
+            assert asp.kategori_id is None
+            pred = (
+                await session.execute(select(PrediksiML).where(PrediksiML.aspirasi_id == asp_id))
+            ).scalar_one()
+            assert pred.status_inferensi == StatusInferensiML.GAGAL
+            assert pred.pesan_error_ringkas == "CHECKSUM_MISMATCH"
 
         isolated_test_db.run_sync(_verify_db)
     finally:

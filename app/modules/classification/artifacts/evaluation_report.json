@@ -1,0 +1,2902 @@
+{
+  "schema_version": "1.0",
+  "generated_at_utc": "2026-12-13T14:07:24.642330+00:00",
+  "random_state": 42,
+  "test_size": 0.2,
+  "cv_n_splits": 5,
+  "min_df": 2,
+  "calibrated_linear_svc": true,
+  "dataset_governance": {
+    "total_rows": 1800,
+    "evaluated_rows": 1800,
+    "verified_rows": 0,
+    "unverified_rows": 1800,
+    "synthetic_rows": 1800,
+    "unit_needs_review_rows": 69,
+    "is_verified_preserved_false": true,
+    "dataset_audit_blocking_reasons": [
+      "NO_HUMAN_VERIFIED_GROUND_TRUTH"
+    ]
+  },
+  "limitations": [
+    "Seluruh korpus acuan berstatus source_type='synthetic_llm_assisted' dan is_verified=False; metrik bukan bukti performa generalisasi pada data aspirasi asli mahasiswa UMS.",
+    "Terdapat 69/1800 baris dengan unit_status='needs_review' pada korpus sintetis dan ketimpangan distribusi kelas unit_tujuan (40 hingga 230 sampel per kelas).",
+    "Setiap baris memiliki skenario unik dan generation_id berkorespondensi 1:1 dengan kategori, sehingga evaluasi out-of-sample menggunakan stratified hold-out dan StratifiedKFold.",
+    "Preprocessing PySastrawi (sastrawi_v1) memiliki kolisi stemming-stopword (mis. 'perbaikan' -> 'baik' terhapus sebagai stopword) sehingga tidak dipilih otomatis menggantikan model runtime tanpa uji korpus riil."
+  ],
+  "preprocessing_comparison_summary": {
+    "experiment_raw": {
+      "kategori": {
+        "holdout_accuracy": 0.9861,
+        "holdout_macro_f1": 0.9861,
+        "holdout_weighted_f1": 0.9861,
+        "cv_macro_f1_mean": 0.9844,
+        "vocabulary_size": 10374
+      },
+      "urgensi": {
+        "holdout_accuracy": 0.925,
+        "holdout_macro_f1": 0.9268,
+        "holdout_weighted_f1": 0.9252,
+        "cv_macro_f1_mean": 0.9303,
+        "vocabulary_size": 10361
+      },
+      "unit_tujuan": {
+        "holdout_accuracy": 0.9583,
+        "holdout_macro_f1": 0.9543,
+        "holdout_weighted_f1": 0.9584,
+        "cv_macro_f1_mean": 0.9724,
+        "vocabulary_size": 10360
+      }
+    },
+    "sastrawi_v1": {
+      "kategori": {
+        "holdout_accuracy": 0.9806,
+        "holdout_macro_f1": 0.9806,
+        "holdout_weighted_f1": 0.9806,
+        "cv_macro_f1_mean": 0.9788,
+        "vocabulary_size": 6493
+      },
+      "urgensi": {
+        "holdout_accuracy": 0.8944,
+        "holdout_macro_f1": 0.8953,
+        "holdout_weighted_f1": 0.8946,
+        "cv_macro_f1_mean": 0.9057,
+        "vocabulary_size": 6486
+      },
+      "unit_tujuan": {
+        "holdout_accuracy": 0.9444,
+        "holdout_macro_f1": 0.9241,
+        "holdout_weighted_f1": 0.9441,
+        "cv_macro_f1_mean": 0.9635,
+        "vocabulary_size": 6510
+      }
+    }
+  },
+  "pysastrawi_preprocessing_diagnostics": {
+    "preprocessing_config": {
+      "version": "id-tfidf-svm-v1",
+      "lowercase": true,
+      "strip_urls_and_emails": true,
+      "remove_digits": true,
+      "remove_stopwords": true,
+      "use_stemming": true,
+      "min_token_length": 2,
+      "title_repeat": 1
+    },
+    "preprocessing_fingerprint": "caf1a5dcac10e9896c6fab1d777d2dcc17bf917dbb412a5d57cd7bc2e421a93a",
+    "documents_analyzed": 1800,
+    "empty_after_preprocessing": 0,
+    "total_raw_tokens": 70098,
+    "total_retained_tokens": 46656,
+    "token_retention_rate": 0.6656,
+    "removed_pre_stem_stopwords": 20722,
+    "removed_post_stem_stopwords": 2099,
+    "removed_short_tokens": 621,
+    "stem_stopword_collisions": [
+      {
+        "original_token": "peserta",
+        "stemmed_token": "serta",
+        "occurrences": 275
+      },
+      {
+        "original_token": "pembaruan",
+        "stemmed_token": "baru",
+        "occurrences": 82
+      },
+      {
+        "original_token": "permohonan",
+        "stemmed_token": "mohon",
+        "occurrences": 64
+      },
+      {
+        "original_token": "sebulan",
+        "stemmed_token": "bulan",
+        "occurrences": 58
+      },
+      {
+        "original_token": "persiapan",
+        "stemmed_token": "siap",
+        "occurrences": 50
+      },
+      {
+        "original_token": "penambahan",
+        "stemmed_token": "tambah",
+        "occurrences": 45
+      },
+      {
+        "original_token": "persetujuan",
+        "stemmed_token": "tuju",
+        "occurrences": 43
+      },
+      {
+        "original_token": "pelaku",
+        "stemmed_token": "laku",
+        "occurrences": 40
+      },
+      {
+        "original_token": "beserta",
+        "stemmed_token": "serta",
+        "occurrences": 38
+      },
+      {
+        "original_token": "kepastian",
+        "stemmed_token": "pasti",
+        "occurrences": 38
+      },
+      {
+        "original_token": "tambahan",
+        "stemmed_token": "tambah",
+        "occurrences": 38
+      },
+      {
+        "original_token": "dinyatakan",
+        "stemmed_token": "nyata",
+        "occurrences": 35
+      },
+      {
+        "original_token": "perbaikan",
+        "stemmed_token": "baik",
+        "occurrences": 34
+      },
+      {
+        "original_token": "tujuan",
+        "stemmed_token": "tuju",
+        "occurrences": 33
+      },
+      {
+        "original_token": "pembagian",
+        "stemmed_token": "bagi",
+        "occurrences": 31
+      },
+      {
+        "original_token": "perpanjangan",
+        "stemmed_token": "panjang",
+        "occurrences": 31
+      },
+      {
+        "original_token": "bulanan",
+        "stemmed_token": "bulan",
+        "occurrences": 29
+      },
+      {
+        "original_token": "pengantar",
+        "stemmed_token": "antar",
+        "occurrences": 29
+      },
+      {
+        "original_token": "disertai",
+        "stemmed_token": "serta",
+        "occurrences": 27
+      },
+      {
+        "original_token": "mengikuti",
+        "stemmed_token": "ikut",
+        "occurrences": 27
+      },
+      {
+        "original_token": "harian",
+        "stemmed_token": "hari",
+        "occurrences": 26
+      },
+      {
+        "original_token": "sehari",
+        "stemmed_token": "hari",
+        "occurrences": 25
+      },
+      {
+        "original_token": "berkala",
+        "stemmed_token": "kala",
+        "occurrences": 23
+      },
+      {
+        "original_token": "kelebihan",
+        "stemmed_token": "lebih",
+        "occurrences": 22
+      },
+      {
+        "original_token": "memohon",
+        "stemmed_token": "mohon",
+        "occurrences": 22
+      },
+      {
+        "original_token": "penjelasan",
+        "stemmed_token": "jelas",
+        "occurrences": 22
+      },
+      {
+        "original_token": "disetujui",
+        "stemmed_token": "tuju",
+        "occurrences": 20
+      },
+      {
+        "original_token": "memperoleh",
+        "stemmed_token": "oleh",
+        "occurrences": 20
+      },
+      {
+        "original_token": "melewati",
+        "stemmed_token": "lewat",
+        "occurrences": 19
+      },
+      {
+        "original_token": "kejelasan",
+        "stemmed_token": "jelas",
+        "occurrences": 18
+      },
+      {
+        "original_token": "bersamaan",
+        "stemmed_token": "sama",
+        "occurrences": 17
+      },
+      {
+        "original_token": "terbaru",
+        "stemmed_token": "baru",
+        "occurrences": 17
+      },
+      {
+        "original_token": "dibagikan",
+        "stemmed_token": "bagi",
+        "occurrences": 15
+      },
+      {
+        "original_token": "kedatangan",
+        "stemmed_token": "datang",
+        "occurrences": 15
+      },
+      {
+        "original_token": "keempat",
+        "stemmed_token": "empat",
+        "occurrences": 15
+      },
+      {
+        "original_token": "dikembalikan",
+        "stemmed_token": "kembali",
+        "occurrences": 14
+      },
+      {
+        "original_token": "mendapati",
+        "stemmed_token": "dapat",
+        "occurrences": 13
+      },
+      {
+        "original_token": "penetapan",
+        "stemmed_token": "tetap",
+        "occurrences": 13
+      },
+      {
+        "original_token": "kesempatan",
+        "stemmed_token": "sempat",
+        "occurrences": 12
+      },
+      {
+        "original_token": "penempatan",
+        "stemmed_token": "tempat",
+        "occurrences": 12
+      },
+      {
+        "original_token": "ucapan",
+        "stemmed_token": "ucap",
+        "occurrences": 12
+      },
+      {
+        "original_token": "diperbarui",
+        "stemmed_token": "baru",
+        "occurrences": 11
+      },
+      {
+        "original_token": "lanjutan",
+        "stemmed_token": "lanjut",
+        "occurrences": 11
+      },
+      {
+        "original_token": "luaran",
+        "stemmed_token": "luar",
+        "occurrences": 11
+      },
+      {
+        "original_token": "pengembalian",
+        "stemmed_token": "kembali",
+        "occurrences": 11
+      },
+      {
+        "original_token": "peringatan",
+        "stemmed_token": "ingat",
+        "occurrences": 11
+      },
+      {
+        "original_token": "permintaan",
+        "stemmed_token": "minta",
+        "occurrences": 11
+      },
+      {
+        "original_token": "petunjuk",
+        "stemmed_token": "tunjuk",
+        "occurrences": 11
+      },
+      {
+        "original_token": "berlaku",
+        "stemmed_token": "laku",
+        "occurrences": 10
+      },
+      {
+        "original_token": "ikuti",
+        "stemmed_token": "ikut",
+        "occurrences": 10
+      },
+      {
+        "original_token": "ketentuan",
+        "stemmed_token": "tentu",
+        "occurrences": 10
+      },
+      {
+        "original_token": "memperbarui",
+        "stemmed_token": "baru",
+        "occurrences": 10
+      },
+      {
+        "original_token": "mengurangi",
+        "stemmed_token": "kurang",
+        "occurrences": 10
+      },
+      {
+        "original_token": "menyertakan",
+        "stemmed_token": "serta",
+        "occurrences": 10
+      },
+      {
+        "original_token": "pengingat",
+        "stemmed_token": "ingat",
+        "occurrences": 10
+      },
+      {
+        "original_token": "bersangkutan",
+        "stemmed_token": "sangkut",
+        "occurrences": 9
+      },
+      {
+        "original_token": "ditetapkan",
+        "stemmed_token": "tetap",
+        "occurrences": 9
+      },
+      {
+        "original_token": "kejadian",
+        "stemmed_token": "jadi",
+        "occurrences": 9
+      },
+      {
+        "original_token": "ketiga",
+        "stemmed_token": "tiga",
+        "occurrences": 9
+      },
+      {
+        "original_token": "menghadapi",
+        "stemmed_token": "hadap",
+        "occurrences": 9
+      },
+      {
+        "original_token": "pemukulan",
+        "stemmed_token": "pukul",
+        "occurrences": 9
+      },
+      {
+        "original_token": "perkiraan",
+        "stemmed_token": "kira",
+        "occurrences": 9
+      },
+      {
+        "original_token": "terkena",
+        "stemmed_token": "kena",
+        "occurrences": 9
+      },
+      {
+        "original_token": "diikuti",
+        "stemmed_token": "ikut",
+        "occurrences": 8
+      },
+      {
+        "original_token": "ditambah",
+        "stemmed_token": "tambah",
+        "occurrences": 8
+      },
+      {
+        "original_token": "kebagian",
+        "stemmed_token": "bagi",
+        "occurrences": 8
+      },
+      {
+        "original_token": "mengeluarkan",
+        "stemmed_token": "keluar",
+        "occurrences": 8
+      },
+      {
+        "original_token": "berbagi",
+        "stemmed_token": "bagi",
+        "occurrences": 7
+      },
+      {
+        "original_token": "berbulan",
+        "stemmed_token": "bulan",
+        "occurrences": 7
+      },
+      {
+        "original_token": "dipukul",
+        "stemmed_token": "pukul",
+        "occurrences": 7
+      },
+      {
+        "original_token": "menentukan",
+        "stemmed_token": "tentu",
+        "occurrences": 7
+      },
+      {
+        "original_token": "pemohon",
+        "stemmed_token": "mohon",
+        "occurrences": 7
+      },
+      {
+        "original_token": "pengguna",
+        "stemmed_token": "guna",
+        "occurrences": 7
+      },
+      {
+        "original_token": "berasal",
+        "stemmed_token": "asal",
+        "occurrences": 6
+      },
+      {
+        "original_token": "keyakinan",
+        "stemmed_token": "yakin",
+        "occurrences": 6
+      },
+      {
+        "original_token": "pekerja",
+        "stemmed_token": "kerja",
+        "occurrences": 6
+      },
+      {
+        "original_token": "pengerjaan",
+        "stemmed_token": "kerja",
+        "occurrences": 6
+      },
+      {
+        "original_token": "perlakuan",
+        "stemmed_token": "laku",
+        "occurrences": 6
+      },
+      {
+        "original_token": "pernyataan",
+        "stemmed_token": "nyata",
+        "occurrences": 6
+      },
+      {
+        "original_token": "terdekat",
+        "stemmed_token": "dekat",
+        "occurrences": 6
+      },
+      {
+        "original_token": "terlewat",
+        "stemmed_token": "lewat",
+        "occurrences": 6
+      },
+      {
+        "original_token": "kemiripan",
+        "stemmed_token": "mirip",
+        "occurrences": 5
+      },
+      {
+        "original_token": "memperbaiki",
+        "stemmed_token": "baik",
+        "occurrences": 5
+      },
+      {
+        "original_token": "memperjelas",
+        "stemmed_token": "jelas",
+        "occurrences": 5
+      },
+      {
+        "original_token": "menambah",
+        "stemmed_token": "tambah",
+        "occurrences": 5
+      },
+      {
+        "original_token": "menetapkan",
+        "stemmed_token": "tetap",
+        "occurrences": 5
+      },
+      {
+        "original_token": "pekerjaan",
+        "stemmed_token": "kerja",
+        "occurrences": 5
+      },
+      {
+        "original_token": "penunjukan",
+        "stemmed_token": "tunjuk",
+        "occurrences": 5
+      },
+      {
+        "original_token": "berdiri",
+        "stemmed_token": "diri",
+        "occurrences": 4
+      },
+      {
+        "original_token": "berdua",
+        "stemmed_token": "dua",
+        "occurrences": 4
+      },
+      {
+        "original_token": "berkali",
+        "stemmed_token": "kali",
+        "occurrences": 4
+      },
+      {
+        "original_token": "berkepanjangan",
+        "stemmed_token": "panjang",
+        "occurrences": 4
+      },
+      {
+        "original_token": "depannya",
+        "stemmed_token": "depan",
+        "occurrences": 4
+      },
+      {
+        "original_token": "diakui",
+        "stemmed_token": "aku",
+        "occurrences": 4
+      },
+      {
+        "original_token": "didatangi",
+        "stemmed_token": "datang",
+        "occurrences": 4
+      },
+      {
+        "original_token": "harinya",
+        "stemmed_token": "hari",
+        "occurrences": 4
+      },
+      {
+        "original_token": "kemampuan",
+        "stemmed_token": "mampu",
+        "occurrences": 4
+      },
+      {
+        "original_token": "masukan",
+        "stemmed_token": "masuk",
+        "occurrences": 4
+      },
+      {
+        "original_token": "memadai",
+        "stemmed_token": "pada",
+        "occurrences": 4
+      },
+      {
+        "original_token": "mendalam",
+        "stemmed_token": "dalam",
+        "occurrences": 4
+      },
+      {
+        "original_token": "pemberi",
+        "stemmed_token": "beri",
+        "occurrences": 4
+      },
+      {
+        "original_token": "pembuatan",
+        "stemmed_token": "buat",
+        "occurrences": 4
+      },
+      {
+        "original_token": "pemula",
+        "stemmed_token": "mula",
+        "occurrences": 4
+      },
+      {
+        "original_token": "pengamatan",
+        "stemmed_token": "amat",
+        "occurrences": 4
+      },
+      {
+        "original_token": "pengeluaran",
+        "stemmed_token": "keluar",
+        "occurrences": 4
+      },
+      {
+        "original_token": "penunjuk",
+        "stemmed_token": "tunjuk",
+        "occurrences": 4
+      },
+      {
+        "original_token": "penyatuan",
+        "stemmed_token": "satu",
+        "occurrences": 4
+      },
+      {
+        "original_token": "besaran",
+        "stemmed_token": "besar",
+        "occurrences": 3
+      },
+      {
+        "original_token": "disiapkan",
+        "stemmed_token": "siap",
+        "occurrences": 3
+      },
+      {
+        "original_token": "hadapan",
+        "stemmed_token": "hadap",
+        "occurrences": 3
+      },
+      {
+        "original_token": "keperluan",
+        "stemmed_token": "perlu",
+        "occurrences": 3
+      },
+      {
+        "original_token": "kepesertaan",
+        "stemmed_token": "serta",
+        "occurrences": 3
+      },
+      {
+        "original_token": "ketetapan",
+        "stemmed_token": "tetap",
+        "occurrences": 3
+      },
+      {
+        "original_token": "melanjutkan",
+        "stemmed_token": "lanjut",
+        "occurrences": 3
+      },
+      {
+        "original_token": "melewatkan",
+        "stemmed_token": "lewat",
+        "occurrences": 3
+      },
+      {
+        "original_token": "memanjang",
+        "stemmed_token": "panjang",
+        "occurrences": 3
+      },
+      {
+        "original_token": "membuatnya",
+        "stemmed_token": "buat",
+        "occurrences": 3
+      },
+      {
+        "original_token": "memperbesar",
+        "stemmed_token": "besar",
+        "occurrences": 3
+      },
+      {
+        "original_token": "memperpanjang",
+        "stemmed_token": "panjang",
+        "occurrences": 3
+      },
+      {
+        "original_token": "mengamati",
+        "stemmed_token": "amat",
+        "occurrences": 3
+      },
+      {
+        "original_token": "menjauhi",
+        "stemmed_token": "jauh",
+        "occurrences": 3
+      },
+      {
+        "original_token": "menyatukan",
+        "stemmed_token": "satu",
+        "occurrences": 3
+      },
+      {
+        "original_token": "menyebut",
+        "stemmed_token": "sebut",
+        "occurrences": 3
+      },
+      {
+        "original_token": "panjangnya",
+        "stemmed_token": "panjang",
+        "occurrences": 3
+      },
+      {
+        "original_token": "pendapat",
+        "stemmed_token": "dapat",
+        "occurrences": 3
+      },
+      {
+        "original_token": "pengadaan",
+        "stemmed_token": "ada",
+        "occurrences": 3
+      },
+      {
+        "original_token": "pengawalan",
+        "stemmed_token": "awal",
+        "occurrences": 3
+      },
+      {
+        "original_token": "perbaikannya",
+        "stemmed_token": "baik",
+        "occurrences": 3
+      },
+      {
+        "original_token": "persetujuannya",
+        "stemmed_token": "tuju",
+        "occurrences": 3
+      },
+      {
+        "original_token": "pukulan",
+        "stemmed_token": "pukul",
+        "occurrences": 3
+      },
+      {
+        "original_token": "siapkan",
+        "stemmed_token": "siap",
+        "occurrences": 3
+      },
+      {
+        "original_token": "ucapkan",
+        "stemmed_token": "ucap",
+        "occurrences": 3
+      },
+      {
+        "original_token": "baiknya",
+        "stemmed_token": "baik",
+        "occurrences": 2
+      },
+      {
+        "original_token": "berkurangnya",
+        "stemmed_token": "kurang",
+        "occurrences": 2
+      },
+      {
+        "original_token": "bertepatan",
+        "stemmed_token": "tepat",
+        "occurrences": 2
+      },
+      {
+        "original_token": "dengannya",
+        "stemmed_token": "dengan",
+        "occurrences": 2
+      },
+      {
+        "original_token": "dijadikan",
+        "stemmed_token": "jadi",
+        "occurrences": 2
+      },
+      {
+        "original_token": "dilanjutkan",
+        "stemmed_token": "lanjut",
+        "occurrences": 2
+      },
+      {
+        "original_token": "dilewati",
+        "stemmed_token": "lewat",
+        "occurrences": 2
+      },
+      {
+        "original_token": "dimasukkan",
+        "stemmed_token": "masuk",
+        "occurrences": 2
+      },
+      {
+        "original_token": "dinaikkan",
+        "stemmed_token": "naik",
+        "occurrences": 2
+      },
+      {
+        "original_token": "disatukan",
+        "stemmed_token": "satu",
+        "occurrences": 2
+      },
+      {
+        "original_token": "diteruskan",
+        "stemmed_token": "terus",
+        "occurrences": 2
+      },
+      {
+        "original_token": "kebaruan",
+        "stemmed_token": "baru",
+        "occurrences": 2
+      },
+      {
+        "original_token": "kekurangan",
+        "stemmed_token": "kurang",
+        "occurrences": 2
+      },
+      {
+        "original_token": "kerjakan",
+        "stemmed_token": "kerja",
+        "occurrences": 2
+      },
+      {
+        "original_token": "keseharian",
+        "stemmed_token": "hari",
+        "occurrences": 2
+      },
+      {
+        "original_token": "keyakinannya",
+        "stemmed_token": "yakin",
+        "occurrences": 2
+      },
+      {
+        "original_token": "melebihi",
+        "stemmed_token": "lebih",
+        "occurrences": 2
+      },
+      {
+        "original_token": "membagikan",
+        "stemmed_token": "bagi",
+        "occurrences": 2
+      },
+      {
+        "original_token": "mencukupi",
+        "stemmed_token": "cukup",
+        "occurrences": 2
+      },
+      {
+        "original_token": "mengaku",
+        "stemmed_token": "aku",
+        "occurrences": 2
+      },
+      {
+        "original_token": "mengantar",
+        "stemmed_token": "antar",
+        "occurrences": 2
+      },
+      {
+        "original_token": "menjauh",
+        "stemmed_token": "jauh",
+        "occurrences": 2
+      },
+      {
+        "original_token": "menyamakan",
+        "stemmed_token": "sama",
+        "occurrences": 2
+      },
+      {
+        "original_token": "menyetujui",
+        "stemmed_token": "tuju",
+        "occurrences": 2
+      },
+      {
+        "original_token": "merasakan",
+        "stemmed_token": "rasa",
+        "occurrences": 2
+      },
+      {
+        "original_token": "mulainya",
+        "stemmed_token": "mulai",
+        "occurrences": 2
+      },
+      {
+        "original_token": "penentuan",
+        "stemmed_token": "tentu",
+        "occurrences": 2
+      },
+      {
+        "original_token": "penggunaan",
+        "stemmed_token": "guna",
+        "occurrences": 2
+      },
+      {
+        "original_token": "penyampaian",
+        "stemmed_token": "sampai",
+        "occurrences": 2
+      },
+      {
+        "original_token": "penyertaan",
+        "stemmed_token": "serta",
+        "occurrences": 2
+      },
+      {
+        "original_token": "pertanyaannya",
+        "stemmed_token": "tanya",
+        "occurrences": 2
+      },
+      {
+        "original_token": "sebutan",
+        "stemmed_token": "sebut",
+        "occurrences": 2
+      },
+      {
+        "original_token": "seperempat",
+        "stemmed_token": "empat",
+        "occurrences": 2
+      },
+      {
+        "original_token": "atasnya",
+        "stemmed_token": "atas",
+        "occurrences": 1
+      },
+      {
+        "original_token": "banyaknya",
+        "stemmed_token": "banyak",
+        "occurrences": 1
+      },
+      {
+        "original_token": "bawahnya",
+        "stemmed_token": "bawah",
+        "occurrences": 1
+      },
+      {
+        "original_token": "belakangnya",
+        "stemmed_token": "belakang",
+        "occurrences": 1
+      },
+      {
+        "original_token": "berdekatan",
+        "stemmed_token": "dekat",
+        "occurrences": 1
+      },
+      {
+        "original_token": "berhari",
+        "stemmed_token": "hari",
+        "occurrences": 1
+      },
+      {
+        "original_token": "berkeyakinan",
+        "stemmed_token": "yakin",
+        "occurrences": 1
+      },
+      {
+        "original_token": "berkurang",
+        "stemmed_token": "kurang",
+        "occurrences": 1
+      },
+      {
+        "original_token": "berlakunya",
+        "stemmed_token": "laku",
+        "occurrences": 1
+      },
+      {
+        "original_token": "berlebih",
+        "stemmed_token": "lebih",
+        "occurrences": 1
+      },
+      {
+        "original_token": "bermasalah",
+        "stemmed_token": "masalah",
+        "occurrences": 1
+      },
+      {
+        "original_token": "bertiga",
+        "stemmed_token": "tiga",
+        "occurrences": 1
+      },
+      {
+        "original_token": "buatan",
+        "stemmed_token": "buat",
+        "occurrences": 1
+      },
+      {
+        "original_token": "bulananku",
+        "stemmed_token": "bulan",
+        "occurrences": 1
+      },
+      {
+        "original_token": "bulanannya",
+        "stemmed_token": "bulan",
+        "occurrences": 1
+      },
+      {
+        "original_token": "dapati",
+        "stemmed_token": "dapat",
+        "occurrences": 1
+      },
+      {
+        "original_token": "datangnya",
+        "stemmed_token": "datang",
+        "occurrences": 1
+      },
+      {
+        "original_token": "diadakan",
+        "stemmed_token": "ada",
+        "occurrences": 1
+      },
+      {
+        "original_token": "dibesarkan",
+        "stemmed_token": "besar",
+        "occurrences": 1
+      },
+      {
+        "original_token": "dikeluarkan",
+        "stemmed_token": "keluar",
+        "occurrences": 1
+      },
+      {
+        "original_token": "dinantikan",
+        "stemmed_token": "nanti",
+        "occurrences": 1
+      },
+      {
+        "original_token": "diperbesar",
+        "stemmed_token": "besar",
+        "occurrences": 1
+      },
+      {
+        "original_token": "diperoleh",
+        "stemmed_token": "oleh",
+        "occurrences": 1
+      },
+      {
+        "original_token": "dipersiapkan",
+        "stemmed_token": "siap",
+        "occurrences": 1
+      },
+      {
+        "original_token": "dipukuli",
+        "stemmed_token": "pukul",
+        "occurrences": 1
+      },
+      {
+        "original_token": "ditempati",
+        "stemmed_token": "tempat",
+        "occurrences": 1
+      },
+      {
+        "original_token": "ditentukan",
+        "stemmed_token": "tentu",
+        "occurrences": 1
+      },
+      {
+        "original_token": "enaknya",
+        "stemmed_token": "enak",
+        "occurrences": 1
+      },
+      {
+        "original_token": "keberadaan",
+        "stemmed_token": "ada",
+        "occurrences": 1
+      },
+      {
+        "original_token": "kebesaran",
+        "stemmed_token": "besar",
+        "occurrences": 1
+      },
+      {
+        "original_token": "kebiasaan",
+        "stemmed_token": "biasa",
+        "occurrences": 1
+      },
+      {
+        "original_token": "kedalaman",
+        "stemmed_token": "dalam",
+        "occurrences": 1
+      },
+      {
+        "original_token": "keempatnya",
+        "stemmed_token": "empat",
+        "occurrences": 1
+      },
+      {
+        "original_token": "kekecilan",
+        "stemmed_token": "kecil",
+        "occurrences": 1
+      },
+      {
+        "original_token": "kelanjutan",
+        "stemmed_token": "lanjut",
+        "occurrences": 1
+      },
+      {
+        "original_token": "kelewat",
+        "stemmed_token": "lewat",
+        "occurrences": 1
+      },
+      {
+        "original_token": "kepanjangan",
+        "stemmed_token": "panjang",
+        "occurrences": 1
+      },
+      {
+        "original_token": "kepesertaannya",
+        "stemmed_token": "serta",
+        "occurrences": 1
+      },
+      {
+        "original_token": "kerasa",
+        "stemmed_token": "rasa",
+        "occurrences": 1
+      },
+      {
+        "original_token": "kesamaan",
+        "stemmed_token": "sama",
+        "occurrences": 1
+      },
+      {
+        "original_token": "ketahuan",
+        "stemmed_token": "tahu",
+        "occurrences": 1
+      },
+      {
+        "original_token": "ketahui",
+        "stemmed_token": "tahu",
+        "occurrences": 1
+      },
+      {
+        "original_token": "ketentuannya",
+        "stemmed_token": "tentu",
+        "occurrences": 1
+      },
+      {
+        "original_token": "ketepatan",
+        "stemmed_token": "tepat",
+        "occurrences": 1
+      },
+      {
+        "original_token": "kinerja",
+        "stemmed_token": "kerja",
+        "occurrences": 1
+      },
+      {
+        "original_token": "masuknya",
+        "stemmed_token": "masuk",
+        "occurrences": 1
+      },
+      {
+        "original_token": "melakukannya",
+        "stemmed_token": "laku",
+        "occurrences": 1
+      },
+      {
+        "original_token": "memakainya",
+        "stemmed_token": "maka",
+        "occurrences": 1
+      },
+      {
+        "original_token": "membagi",
+        "stemmed_token": "bagi",
+        "occurrences": 1
+      },
+      {
+        "original_token": "memperbaikinya",
+        "stemmed_token": "baik",
+        "occurrences": 1
+      },
+      {
+        "original_token": "menampakkan",
+        "stemmed_token": "tampak",
+        "occurrences": 1
+      },
+      {
+        "original_token": "menanyakannya",
+        "stemmed_token": "tanya",
+        "occurrences": 1
+      },
+      {
+        "original_token": "menempati",
+        "stemmed_token": "tempat",
+        "occurrences": 1
+      },
+      {
+        "original_token": "menempatkan",
+        "stemmed_token": "tempat",
+        "occurrences": 1
+      },
+      {
+        "original_token": "menerus",
+        "stemmed_token": "terus",
+        "occurrences": 1
+      },
+      {
+        "original_token": "meneruskan",
+        "stemmed_token": "terus",
+        "occurrences": 1
+      },
+      {
+        "original_token": "mengadakan",
+        "stemmed_token": "ada",
+        "occurrences": 1
+      },
+      {
+        "original_token": "menyampaikannya",
+        "stemmed_token": "sampai",
+        "occurrences": 1
+      },
+      {
+        "original_token": "menyatu",
+        "stemmed_token": "satu",
+        "occurrences": 1
+      },
+      {
+        "original_token": "menyebabkan",
+        "stemmed_token": "sebab",
+        "occurrences": 1
+      },
+      {
+        "original_token": "nantikan",
+        "stemmed_token": "nanti",
+        "occurrences": 1
+      },
+      {
+        "original_token": "pedalaman",
+        "stemmed_token": "dalam",
+        "occurrences": 1
+      },
+      {
+        "original_token": "pemberian",
+        "stemmed_token": "beri",
+        "occurrences": 1
+      },
+      {
+        "original_token": "peminta",
+        "stemmed_token": "minta",
+        "occurrences": 1
+      },
+      {
+        "original_token": "pendahuluan",
+        "stemmed_token": "dahulu",
+        "occurrences": 1
+      },
+      {
+        "original_token": "pendapatan",
+        "stemmed_token": "dapat",
+        "occurrences": 1
+      },
+      {
+        "original_token": "pendekatan",
+        "stemmed_token": "dekat",
+        "occurrences": 1
+      },
+      {
+        "original_token": "pengantarnya",
+        "stemmed_token": "antar",
+        "occurrences": 1
+      },
+      {
+        "original_token": "penglihatan",
+        "stemmed_token": "lihat",
+        "occurrences": 1
+      },
+      {
+        "original_token": "pengucapan",
+        "stemmed_token": "ucap",
+        "occurrences": 1
+      },
+      {
+        "original_token": "penjelasannya",
+        "stemmed_token": "jelas",
+        "occurrences": 1
+      },
+      {
+        "original_token": "penyebabnya",
+        "stemmed_token": "sebab",
+        "occurrences": 1
+      },
+      {
+        "original_token": "perbesaran",
+        "stemmed_token": "besar",
+        "occurrences": 1
+      },
+      {
+        "original_token": "perkalian",
+        "stemmed_token": "kali",
+        "occurrences": 1
+      },
+      {
+        "original_token": "pertiga",
+        "stemmed_token": "tiga",
+        "occurrences": 1
+      },
+      {
+        "original_token": "peruntukan",
+        "stemmed_token": "untuk",
+        "occurrences": 1
+      },
+      {
+        "original_token": "satuan",
+        "stemmed_token": "satu",
+        "occurrences": 1
+      },
+      {
+        "original_token": "satunya",
+        "stemmed_token": "satu",
+        "occurrences": 1
+      },
+      {
+        "original_token": "sebabkan",
+        "stemmed_token": "sebab",
+        "occurrences": 1
+      },
+      {
+        "original_token": "seharian",
+        "stemmed_token": "hari",
+        "occurrences": 1
+      },
+      {
+        "original_token": "sepengetahuan",
+        "stemmed_token": "tahu",
+        "occurrences": 1
+      },
+      {
+        "original_token": "terakhirnya",
+        "stemmed_token": "akhir",
+        "occurrences": 1
+      },
+      {
+        "original_token": "terbaik",
+        "stemmed_token": "baik",
+        "occurrences": 1
+      },
+      {
+        "original_token": "tercukupi",
+        "stemmed_token": "cukup",
+        "occurrences": 1
+      },
+      {
+        "original_token": "terusan",
+        "stemmed_token": "terus",
+        "occurrences": 1
+      },
+      {
+        "original_token": "tujuannya",
+        "stemmed_token": "tuju",
+        "occurrences": 1
+      },
+      {
+        "original_token": "ucapannya",
+        "stemmed_token": "ucap",
+        "occurrences": 1
+      }
+    ],
+    "campus_domain_audit": [
+      {
+        "term": "ukt",
+        "output": "ukt",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "krs",
+        "output": "krs",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "sia",
+        "output": "sia",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "sks",
+        "output": "sks",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "dpm",
+        "output": "dpm",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "bem",
+        "output": "bem",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "ormawa",
+        "output": "ormawa",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "prodi",
+        "output": "prodi",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "fakultas",
+        "output": "fakultas",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "wifi",
+        "output": "wifi",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "ac",
+        "output": "ac",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "lab",
+        "output": "lab",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "ppks",
+        "output": "ppks",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "beasiswa",
+        "output": "beasiswa",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "proyektor",
+        "output": "proyektor",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "parkir",
+        "output": "parkir",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "koridor",
+        "output": "koridor",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "perbaikan",
+        "output": "",
+        "retained": false,
+        "reason": "dropped_post_stem_stopword:baik"
+      },
+      {
+        "term": "pelayanan",
+        "output": "layan",
+        "retained": true,
+        "reason": "stemmed_to:layan"
+      },
+      {
+        "term": "keamanan",
+        "output": "aman",
+        "retained": true,
+        "reason": "stemmed_to:aman"
+      },
+      {
+        "term": "gedung",
+        "output": "gedung",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "listrik",
+        "output": "listrik",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "dosen",
+        "output": "dosen",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "transkrip",
+        "output": "transkrip",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "jadwal",
+        "output": "jadwal",
+        "retained": true,
+        "reason": "retained_unchanged"
+      },
+      {
+        "term": "keringanan",
+        "output": "ringan",
+        "retained": true,
+        "reason": "stemmed_to:ringan"
+      },
+      {
+        "term": "pembayaran",
+        "output": "bayar",
+        "retained": true,
+        "reason": "stemmed_to:bayar"
+      },
+      {
+        "term": "perpustakaan",
+        "output": "pustaka",
+        "retained": true,
+        "reason": "stemmed_to:pustaka"
+      }
+    ]
+  },
+  "targets": {
+    "kategori": {
+      "experiment_raw": {
+        "target": "kategori",
+        "preprocessing_mode": "experiment_raw",
+        "preprocessing_fingerprint": "8f2edfaf098d0e2e8fc725f864276414e5635ecd8aec02f228c4625844bc8a77",
+        "baseline_majority_accuracy": 0.1111,
+        "baseline_majority_macro_f1": 0.0222,
+        "holdout": {
+          "train_count": 1440,
+          "test_count": 360,
+          "vocabulary_size": 10374,
+          "labels": [
+            "AIK, Pesantren, & Perkaderan",
+            "Akademik & Pembelajaran",
+            "Fasilitas & Infrastruktur Kampus",
+            "Kekerasan, Perundungan, & Diskriminasi",
+            "Kemahasiswaan, Beasiswa, & Talenta",
+            "Keuangan & Biaya Pendidikan",
+            "Riset, Pengabdian (KKN), & Publikasi",
+            "Teknologi Informasi & Jaringan",
+            "Urusan Internasional & Kemitraan"
+          ],
+          "accuracy": 0.9861,
+          "macro_precision": 0.9863,
+          "macro_recall": 0.9861,
+          "macro_f1": 0.9861,
+          "weighted_precision": 0.9863,
+          "weighted_recall": 0.9861,
+          "weighted_f1": 0.9861,
+          "confusion_matrix": [
+            [
+              40,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              39,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              39,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              40,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1,
+              39,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              40,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              39,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              39,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              40
+            ]
+          ],
+          "classification_report": {
+            "AIK, Pesantren, & Perkaderan": {
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1-score": 1.0,
+              "support": 40.0
+            },
+            "Akademik & Pembelajaran": {
+              "precision": 1.0,
+              "recall": 0.975,
+              "f1-score": 0.9873417721518988,
+              "support": 40.0
+            },
+            "Fasilitas & Infrastruktur Kampus": {
+              "precision": 0.9512195121951219,
+              "recall": 0.975,
+              "f1-score": 0.9629629629629629,
+              "support": 40.0
+            },
+            "Kekerasan, Perundungan, & Diskriminasi": {
+              "precision": 0.975609756097561,
+              "recall": 1.0,
+              "f1-score": 0.9876543209876543,
+              "support": 40.0
+            },
+            "Kemahasiswaan, Beasiswa, & Talenta": {
+              "precision": 0.975,
+              "recall": 0.975,
+              "f1-score": 0.975,
+              "support": 40.0
+            },
+            "Keuangan & Biaya Pendidikan": {
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1-score": 1.0,
+              "support": 40.0
+            },
+            "Riset, Pengabdian (KKN), & Publikasi": {
+              "precision": 1.0,
+              "recall": 0.975,
+              "f1-score": 0.9873417721518988,
+              "support": 40.0
+            },
+            "Teknologi Informasi & Jaringan": {
+              "precision": 0.975,
+              "recall": 0.975,
+              "f1-score": 0.975,
+              "support": 40.0
+            },
+            "Urusan Internasional & Kemitraan": {
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1-score": 1.0,
+              "support": 40.0
+            },
+            "accuracy": 0.9861111111111112,
+            "macro avg": {
+              "precision": 0.9863143631436314,
+              "recall": 0.9861111111111112,
+              "f1-score": 0.9861445364727126,
+              "support": 360.0
+            },
+            "weighted avg": {
+              "precision": 0.9863143631436314,
+              "recall": 0.9861111111111112,
+              "f1-score": 0.9861445364727128,
+              "support": 360.0
+            }
+          }
+        },
+        "cross_validation": {
+          "n_splits": 5,
+          "accuracy_mean": 0.9845,
+          "accuracy_std": 0.0062,
+          "macro_f1_mean": 0.9844,
+          "macro_f1_std": 0.0062,
+          "weighted_f1_mean": 0.9844,
+          "weighted_f1_std": 0.0062,
+          "fold_accuracies": [
+            0.9778,
+            0.9778,
+            0.9917,
+            0.9833,
+            0.9917
+          ],
+          "fold_macro_f1s": [
+            0.9778,
+            0.9778,
+            0.9917,
+            0.9833,
+            0.9916
+          ]
+        }
+      },
+      "sastrawi_v1": {
+        "target": "kategori",
+        "preprocessing_mode": "sastrawi_v1",
+        "preprocessing_fingerprint": "caf1a5dcac10e9896c6fab1d777d2dcc17bf917dbb412a5d57cd7bc2e421a93a",
+        "baseline_majority_accuracy": 0.1111,
+        "baseline_majority_macro_f1": 0.0222,
+        "holdout": {
+          "train_count": 1440,
+          "test_count": 360,
+          "vocabulary_size": 6493,
+          "labels": [
+            "AIK, Pesantren, & Perkaderan",
+            "Akademik & Pembelajaran",
+            "Fasilitas & Infrastruktur Kampus",
+            "Kekerasan, Perundungan, & Diskriminasi",
+            "Kemahasiswaan, Beasiswa, & Talenta",
+            "Keuangan & Biaya Pendidikan",
+            "Riset, Pengabdian (KKN), & Publikasi",
+            "Teknologi Informasi & Jaringan",
+            "Urusan Internasional & Kemitraan"
+          ],
+          "accuracy": 0.9806,
+          "macro_precision": 0.9808,
+          "macro_recall": 0.9806,
+          "macro_f1": 0.9806,
+          "weighted_precision": 0.9808,
+          "weighted_recall": 0.9806,
+          "weighted_f1": 0.9806,
+          "confusion_matrix": [
+            [
+              39,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              39,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              39,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              39,
+              1,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              1,
+              0,
+              0,
+              0,
+              39,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              40,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              39,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              39,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              40
+            ]
+          ],
+          "classification_report": {
+            "AIK, Pesantren, & Perkaderan": {
+              "precision": 0.975,
+              "recall": 0.975,
+              "f1-score": 0.975,
+              "support": 40.0
+            },
+            "Akademik & Pembelajaran": {
+              "precision": 0.975,
+              "recall": 0.975,
+              "f1-score": 0.975,
+              "support": 40.0
+            },
+            "Fasilitas & Infrastruktur Kampus": {
+              "precision": 0.9512195121951219,
+              "recall": 0.975,
+              "f1-score": 0.9629629629629629,
+              "support": 40.0
+            },
+            "Kekerasan, Perundungan, & Diskriminasi": {
+              "precision": 1.0,
+              "recall": 0.975,
+              "f1-score": 0.9873417721518988,
+              "support": 40.0
+            },
+            "Kemahasiswaan, Beasiswa, & Talenta": {
+              "precision": 0.9512195121951219,
+              "recall": 0.975,
+              "f1-score": 0.9629629629629629,
+              "support": 40.0
+            },
+            "Keuangan & Biaya Pendidikan": {
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1-score": 1.0,
+              "support": 40.0
+            },
+            "Riset, Pengabdian (KKN), & Publikasi": {
+              "precision": 1.0,
+              "recall": 0.975,
+              "f1-score": 0.9873417721518988,
+              "support": 40.0
+            },
+            "Teknologi Informasi & Jaringan": {
+              "precision": 0.975,
+              "recall": 0.975,
+              "f1-score": 0.975,
+              "support": 40.0
+            },
+            "Urusan Internasional & Kemitraan": {
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1-score": 1.0,
+              "support": 40.0
+            },
+            "accuracy": 0.9805555555555555,
+            "macro avg": {
+              "precision": 0.9808265582655827,
+              "recall": 0.9805555555555555,
+              "f1-score": 0.9806232744699693,
+              "support": 360.0
+            },
+            "weighted avg": {
+              "precision": 0.9808265582655827,
+              "recall": 0.9805555555555555,
+              "f1-score": 0.9806232744699694,
+              "support": 360.0
+            }
+          }
+        },
+        "cross_validation": {
+          "n_splits": 5,
+          "accuracy_mean": 0.9789,
+          "accuracy_std": 0.0078,
+          "macro_f1_mean": 0.9788,
+          "macro_f1_std": 0.0078,
+          "weighted_f1_mean": 0.9788,
+          "weighted_f1_std": 0.0078,
+          "fold_accuracies": [
+            0.9694,
+            0.975,
+            0.9917,
+            0.9833,
+            0.975
+          ],
+          "fold_macro_f1s": [
+            0.9695,
+            0.975,
+            0.9917,
+            0.9833,
+            0.9747
+          ]
+        }
+      }
+    },
+    "urgensi": {
+      "experiment_raw": {
+        "target": "urgensi",
+        "preprocessing_mode": "experiment_raw",
+        "preprocessing_fingerprint": "8f2edfaf098d0e2e8fc725f864276414e5635ecd8aec02f228c4625844bc8a77",
+        "baseline_majority_accuracy": 0.2778,
+        "baseline_majority_macro_f1": 0.1087,
+        "holdout": {
+          "train_count": 1440,
+          "test_count": 360,
+          "vocabulary_size": 10361,
+          "labels": [
+            "Kritis",
+            "Rendah",
+            "Sedang",
+            "Tinggi"
+          ],
+          "accuracy": 0.925,
+          "macro_precision": 0.929,
+          "macro_recall": 0.9263,
+          "macro_f1": 0.9268,
+          "weighted_precision": 0.9273,
+          "weighted_recall": 0.925,
+          "weighted_f1": 0.9252,
+          "confusion_matrix": [
+            [
+              88,
+              1,
+              2,
+              9
+            ],
+            [
+              0,
+              76,
+              4,
+              0
+            ],
+            [
+              0,
+              1,
+              74,
+              5
+            ],
+            [
+              4,
+              0,
+              1,
+              95
+            ]
+          ],
+          "classification_report": {
+            "Kritis": {
+              "precision": 0.9565217391304348,
+              "recall": 0.88,
+              "f1-score": 0.9166666666666666,
+              "support": 100.0
+            },
+            "Rendah": {
+              "precision": 0.9743589743589743,
+              "recall": 0.95,
+              "f1-score": 0.9620253164556962,
+              "support": 80.0
+            },
+            "Sedang": {
+              "precision": 0.9135802469135802,
+              "recall": 0.925,
+              "f1-score": 0.9192546583850931,
+              "support": 80.0
+            },
+            "Tinggi": {
+              "precision": 0.8715596330275229,
+              "recall": 0.95,
+              "f1-score": 0.9090909090909091,
+              "support": 100.0
+            },
+            "accuracy": 0.925,
+            "macro avg": {
+              "precision": 0.929005148357628,
+              "recall": 0.92625,
+              "f1-score": 0.9267593876495913,
+              "support": 360.0
+            },
+            "weighted avg": {
+              "precision": 0.927342430326667,
+              "recall": 0.925,
+              "f1-score": 0.9252170987861685,
+              "support": 360.0
+            }
+          }
+        },
+        "cross_validation": {
+          "n_splits": 5,
+          "accuracy_mean": 0.9295,
+          "accuracy_std": 0.0134,
+          "macro_f1_mean": 0.9303,
+          "macro_f1_std": 0.0145,
+          "weighted_f1_mean": 0.9294,
+          "weighted_f1_std": 0.0136,
+          "fold_accuracies": [
+            0.9306,
+            0.9472,
+            0.9306,
+            0.9056,
+            0.9333
+          ],
+          "fold_macro_f1s": [
+            0.9303,
+            0.9487,
+            0.9333,
+            0.9042,
+            0.9348
+          ]
+        }
+      },
+      "sastrawi_v1": {
+        "target": "urgensi",
+        "preprocessing_mode": "sastrawi_v1",
+        "preprocessing_fingerprint": "caf1a5dcac10e9896c6fab1d777d2dcc17bf917dbb412a5d57cd7bc2e421a93a",
+        "baseline_majority_accuracy": 0.2778,
+        "baseline_majority_macro_f1": 0.1087,
+        "holdout": {
+          "train_count": 1440,
+          "test_count": 360,
+          "vocabulary_size": 6486,
+          "labels": [
+            "Kritis",
+            "Rendah",
+            "Sedang",
+            "Tinggi"
+          ],
+          "accuracy": 0.8944,
+          "macro_precision": 0.8967,
+          "macro_recall": 0.8944,
+          "macro_f1": 0.8953,
+          "weighted_precision": 0.8951,
+          "weighted_recall": 0.8944,
+          "weighted_f1": 0.8946,
+          "confusion_matrix": [
+            [
+              89,
+              0,
+              3,
+              8
+            ],
+            [
+              1,
+              74,
+              3,
+              2
+            ],
+            [
+              2,
+              4,
+              69,
+              5
+            ],
+            [
+              6,
+              1,
+              3,
+              90
+            ]
+          ],
+          "classification_report": {
+            "Kritis": {
+              "precision": 0.9081632653061225,
+              "recall": 0.89,
+              "f1-score": 0.898989898989899,
+              "support": 100.0
+            },
+            "Rendah": {
+              "precision": 0.9367088607594937,
+              "recall": 0.925,
+              "f1-score": 0.9308176100628931,
+              "support": 80.0
+            },
+            "Sedang": {
+              "precision": 0.8846153846153846,
+              "recall": 0.8625,
+              "f1-score": 0.8734177215189873,
+              "support": 80.0
+            },
+            "Tinggi": {
+              "precision": 0.8571428571428571,
+              "recall": 0.9,
+              "f1-score": 0.8780487804878049,
+              "support": 100.0
+            },
+            "accuracy": 0.8944444444444445,
+            "macro avg": {
+              "precision": 0.8966575919559645,
+              "recall": 0.894375,
+              "f1-score": 0.895318502764896,
+              "support": 360.0
+            },
+            "weighted avg": {
+              "precision": 0.8951015329858006,
+              "recall": 0.8944444444444445,
+              "f1-score": 0.8945630402064466,
+              "support": 360.0
+            }
+          }
+        },
+        "cross_validation": {
+          "n_splits": 5,
+          "accuracy_mean": 0.9056,
+          "accuracy_std": 0.0115,
+          "macro_f1_mean": 0.9057,
+          "macro_f1_std": 0.0124,
+          "weighted_f1_mean": 0.9052,
+          "weighted_f1_std": 0.0118,
+          "fold_accuracies": [
+            0.9,
+            0.9028,
+            0.9028,
+            0.8944,
+            0.9278
+          ],
+          "fold_macro_f1s": [
+            0.8992,
+            0.9024,
+            0.9042,
+            0.8934,
+            0.9294
+          ]
+        }
+      }
+    },
+    "unit_tujuan": {
+      "experiment_raw": {
+        "target": "unit_tujuan",
+        "preprocessing_mode": "experiment_raw",
+        "preprocessing_fingerprint": "8f2edfaf098d0e2e8fc725f864276414e5635ecd8aec02f228c4625844bc8a77",
+        "baseline_majority_accuracy": 0.1278,
+        "baseline_majority_macro_f1": 0.0174,
+        "holdout": {
+          "train_count": 1440,
+          "test_count": 360,
+          "vocabulary_size": 10360,
+          "labels": [
+            "Direktorat Akademik dan Admisi",
+            "Direktorat Aset, Sarana, dan Prasarana",
+            "Direktorat Kemahasiswaan dan Pengembangan Talenta Inovasi",
+            "Direktorat Keuangan",
+            "Direktorat Pascasarjana",
+            "Direktorat Reputasi, Kemitraan, dan Urusan Internasional",
+            "Direktorat Riset, Pengabdian kepada Masyarakat, Publikasi, dan Sentra KI",
+            "Direktorat Sistem dan Teknologi Informasi",
+            "Lembaga Pengembangan Mata Kuliah dan Layanan Bahasa",
+            "Lembaga Pengembangan Pendidikan dan Inovasi Pembelajaran",
+            "Lembaga Pengembangan Persyarikatan, Pengkaderan, dan Alumni",
+            "Lembaga Pengembangan Pondok, Al-Islam, dan Kemuhammadiyahan",
+            "Satgas PPKPT"
+          ],
+          "accuracy": 0.9583,
+          "macro_precision": 0.9577,
+          "macro_recall": 0.9531,
+          "macro_f1": 0.9543,
+          "weighted_precision": 0.9596,
+          "weighted_recall": 0.9583,
+          "weighted_f1": 0.9584,
+          "confusion_matrix": [
+            [
+              14,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              26,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              46,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              37,
+              0,
+              0,
+              3,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              1,
+              0,
+              0,
+              0,
+              7,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              39,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1,
+              0,
+              1,
+              38,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              2,
+              0,
+              0,
+              0,
+              0,
+              0,
+              37,
+              0,
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              8,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              9,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              19,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              25,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              40
+            ]
+          ],
+          "classification_report": {
+            "Direktorat Akademik dan Admisi": {
+              "precision": 0.9333333333333333,
+              "recall": 1.0,
+              "f1-score": 0.9655172413793104,
+              "support": 14.0
+            },
+            "Direktorat Aset, Sarana, dan Prasarana": {
+              "precision": 0.896551724137931,
+              "recall": 0.9285714285714286,
+              "f1-score": 0.9122807017543859,
+              "support": 28.0
+            },
+            "Direktorat Kemahasiswaan dan Pengembangan Talenta Inovasi": {
+              "precision": 0.9787234042553191,
+              "recall": 1.0,
+              "f1-score": 0.989247311827957,
+              "support": 46.0
+            },
+            "Direktorat Keuangan": {
+              "precision": 0.9736842105263158,
+              "recall": 0.925,
+              "f1-score": 0.9487179487179487,
+              "support": 40.0
+            },
+            "Direktorat Pascasarjana": {
+              "precision": 1.0,
+              "recall": 0.875,
+              "f1-score": 0.9333333333333333,
+              "support": 8.0
+            },
+            "Direktorat Reputasi, Kemitraan, dan Urusan Internasional": {
+              "precision": 0.975,
+              "recall": 0.975,
+              "f1-score": 0.975,
+              "support": 40.0
+            },
+            "Direktorat Riset, Pengabdian kepada Masyarakat, Publikasi, dan Sentra KI": {
+              "precision": 0.9047619047619048,
+              "recall": 0.95,
+              "f1-score": 0.926829268292683,
+              "support": 40.0
+            },
+            "Direktorat Sistem dan Teknologi Informasi": {
+              "precision": 0.9736842105263158,
+              "recall": 0.925,
+              "f1-score": 0.9487179487179487,
+              "support": 40.0
+            },
+            "Lembaga Pengembangan Mata Kuliah dan Layanan Bahasa": {
+              "precision": 0.8888888888888888,
+              "recall": 1.0,
+              "f1-score": 0.9411764705882353,
+              "support": 8.0
+            },
+            "Lembaga Pengembangan Pendidikan dan Inovasi Pembelajaran": {
+              "precision": 1.0,
+              "recall": 0.9,
+              "f1-score": 0.9473684210526315,
+              "support": 10.0
+            },
+            "Lembaga Pengembangan Persyarikatan, Pengkaderan, dan Alumni": {
+              "precision": 1.0,
+              "recall": 0.95,
+              "f1-score": 0.9743589743589743,
+              "support": 20.0
+            },
+            "Lembaga Pengembangan Pondok, Al-Islam, dan Kemuhammadiyahan": {
+              "precision": 0.9259259259259259,
+              "recall": 0.9615384615384616,
+              "f1-score": 0.9433962264150944,
+              "support": 26.0
+            },
+            "Satgas PPKPT": {
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1-score": 1.0,
+              "support": 40.0
+            },
+            "accuracy": 0.9583333333333334,
+            "macro avg": {
+              "precision": 0.9577348924889181,
+              "recall": 0.9530853761622993,
+              "f1-score": 0.9543033728029617,
+              "support": 360.0
+            },
+            "weighted avg": {
+              "precision": 0.959616082655667,
+              "recall": 0.9583333333333334,
+              "f1-score": 0.9583953556042589,
+              "support": 360.0
+            }
+          }
+        },
+        "cross_validation": {
+          "n_splits": 5,
+          "accuracy_mean": 0.9744,
+          "accuracy_std": 0.0081,
+          "macro_f1_mean": 0.9724,
+          "macro_f1_std": 0.0113,
+          "weighted_f1_mean": 0.9744,
+          "weighted_f1_std": 0.0081,
+          "fold_accuracies": [
+            0.9694,
+            0.9778,
+            0.9694,
+            0.9889,
+            0.9667
+          ],
+          "fold_macro_f1s": [
+            0.966,
+            0.9715,
+            0.9753,
+            0.9917,
+            0.9576
+          ]
+        }
+      },
+      "sastrawi_v1": {
+        "target": "unit_tujuan",
+        "preprocessing_mode": "sastrawi_v1",
+        "preprocessing_fingerprint": "caf1a5dcac10e9896c6fab1d777d2dcc17bf917dbb412a5d57cd7bc2e421a93a",
+        "baseline_majority_accuracy": 0.1278,
+        "baseline_majority_macro_f1": 0.0174,
+        "holdout": {
+          "train_count": 1440,
+          "test_count": 360,
+          "vocabulary_size": 6510,
+          "labels": [
+            "Direktorat Akademik dan Admisi",
+            "Direktorat Aset, Sarana, dan Prasarana",
+            "Direktorat Kemahasiswaan dan Pengembangan Talenta Inovasi",
+            "Direktorat Keuangan",
+            "Direktorat Pascasarjana",
+            "Direktorat Reputasi, Kemitraan, dan Urusan Internasional",
+            "Direktorat Riset, Pengabdian kepada Masyarakat, Publikasi, dan Sentra KI",
+            "Direktorat Sistem dan Teknologi Informasi",
+            "Lembaga Pengembangan Mata Kuliah dan Layanan Bahasa",
+            "Lembaga Pengembangan Pendidikan dan Inovasi Pembelajaran",
+            "Lembaga Pengembangan Persyarikatan, Pengkaderan, dan Alumni",
+            "Lembaga Pengembangan Pondok, Al-Islam, dan Kemuhammadiyahan",
+            "Satgas PPKPT"
+          ],
+          "accuracy": 0.9444,
+          "macro_precision": 0.9365,
+          "macro_recall": 0.9214,
+          "macro_f1": 0.9241,
+          "weighted_precision": 0.948,
+          "weighted_recall": 0.9444,
+          "weighted_f1": 0.9441,
+          "confusion_matrix": [
+            [
+              14,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              26,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              46,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              36,
+              0,
+              0,
+              3,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              3,
+              0,
+              0,
+              0,
+              5,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              39,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              1,
+              0,
+              1,
+              38,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              2,
+              0,
+              0,
+              0,
+              0,
+              0,
+              37,
+              0,
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              7,
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              9,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              19,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              26,
+              0
+            ],
+            [
+              1,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              38
+            ]
+          ],
+          "classification_report": {
+            "Direktorat Akademik dan Admisi": {
+              "precision": 0.7777777777777778,
+              "recall": 1.0,
+              "f1-score": 0.875,
+              "support": 14.0
+            },
+            "Direktorat Aset, Sarana, dan Prasarana": {
+              "precision": 0.9285714285714286,
+              "recall": 0.9285714285714286,
+              "f1-score": 0.9285714285714286,
+              "support": 28.0
+            },
+            "Direktorat Kemahasiswaan dan Pengembangan Talenta Inovasi": {
+              "precision": 0.9387755102040817,
+              "recall": 1.0,
+              "f1-score": 0.968421052631579,
+              "support": 46.0
+            },
+            "Direktorat Keuangan": {
+              "precision": 0.972972972972973,
+              "recall": 0.9,
+              "f1-score": 0.935064935064935,
+              "support": 40.0
+            },
+            "Direktorat Pascasarjana": {
+              "precision": 1.0,
+              "recall": 0.625,
+              "f1-score": 0.7692307692307693,
+              "support": 8.0
+            },
+            "Direktorat Reputasi, Kemitraan, dan Urusan Internasional": {
+              "precision": 0.975,
+              "recall": 0.975,
+              "f1-score": 0.975,
+              "support": 40.0
+            },
+            "Direktorat Riset, Pengabdian kepada Masyarakat, Publikasi, dan Sentra KI": {
+              "precision": 0.9047619047619048,
+              "recall": 0.95,
+              "f1-score": 0.926829268292683,
+              "support": 40.0
+            },
+            "Direktorat Sistem dan Teknologi Informasi": {
+              "precision": 0.9736842105263158,
+              "recall": 0.925,
+              "f1-score": 0.9487179487179487,
+              "support": 40.0
+            },
+            "Lembaga Pengembangan Mata Kuliah dan Layanan Bahasa": {
+              "precision": 0.875,
+              "recall": 0.875,
+              "f1-score": 0.875,
+              "support": 8.0
+            },
+            "Lembaga Pengembangan Pendidikan dan Inovasi Pembelajaran": {
+              "precision": 0.9,
+              "recall": 0.9,
+              "f1-score": 0.9,
+              "support": 10.0
+            },
+            "Lembaga Pengembangan Persyarikatan, Pengkaderan, dan Alumni": {
+              "precision": 1.0,
+              "recall": 0.95,
+              "f1-score": 0.9743589743589743,
+              "support": 20.0
+            },
+            "Lembaga Pengembangan Pondok, Al-Islam, dan Kemuhammadiyahan": {
+              "precision": 0.9285714285714286,
+              "recall": 1.0,
+              "f1-score": 0.9629629629629629,
+              "support": 26.0
+            },
+            "Satgas PPKPT": {
+              "precision": 1.0,
+              "recall": 0.95,
+              "f1-score": 0.9743589743589743,
+              "support": 40.0
+            },
+            "accuracy": 0.9444444444444444,
+            "macro avg": {
+              "precision": 0.9365473256450702,
+              "recall": 0.9214285714285714,
+              "f1-score": 0.9241166395530966,
+              "support": 360.0
+            },
+            "weighted avg": {
+              "precision": 0.9479782861988377,
+              "recall": 0.9444444444444444,
+              "f1-score": 0.9440952115458248,
+              "support": 360.0
+            }
+          }
+        },
+        "cross_validation": {
+          "n_splits": 5,
+          "accuracy_mean": 0.9694,
+          "accuracy_std": 0.003,
+          "macro_f1_mean": 0.9635,
+          "macro_f1_std": 0.0067,
+          "weighted_f1_mean": 0.9692,
+          "weighted_f1_std": 0.0031,
+          "fold_accuracies": [
+            0.9722,
+            0.9694,
+            0.9694,
+            0.9722,
+            0.9639
+          ],
+          "fold_macro_f1s": [
+            0.9686,
+            0.9658,
+            0.9634,
+            0.969,
+            0.9508
+          ]
+        }
+      }
+    }
+  }
+}

@@ -25,6 +25,13 @@ from app.modules.classification.experiments.experiments import (
     run_linear_svm_experiment,
     split_prepared_dataset,
 )
+from app.modules.classification.experiments.evaluation import (
+    CrossValidationSummary,
+    HoldoutMetricsSummary,
+    TargetModeEvaluation,
+    run_reproducible_benchmark,
+    save_evaluation_report,
+)
 from app.modules.classification.experiments.exporter import save_artifact_bundle
 
 __all__ = [
@@ -49,5 +56,10 @@ __all__ = [
     "export_verified_artifact_bundle",
     "run_linear_svm_experiment",
     "split_prepared_dataset",
+    "CrossValidationSummary",
+    "HoldoutMetricsSummary",
+    "TargetModeEvaluation",
+    "run_reproducible_benchmark",
+    "save_evaluation_report",
     "save_artifact_bundle",
 ]

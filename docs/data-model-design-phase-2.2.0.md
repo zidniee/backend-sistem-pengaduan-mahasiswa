@@ -12,6 +12,10 @@
 
 ---
 
+> [!NOTE]
+> **Pembaruan Status Implementasi Aktual (Pasca-Migrasi `1a2b3c4d5e09` & Phase 8.6.1–8.6.3):**
+> Dokumen ini mempertahankan rancangan historis Tahap 2/3 sebagai arsip desain. Pada implementasi aktual terkini, keputusan `O-01` (9 kategori kanonis, revisi `1a2b3c4d5e07`), `O-02` (tabel master `unit_tujuan` + 13 unit kanonis + FK `unit_tujuan_id`, revisi `1a2b3c4d5e09`), kolom `prob_kategori`/`prob_urgensi`/`prob_unit_tujuan` pada `prediksi_ml` (`1a2b3c4d5e07`), serta hubungan 1:N `prediksi_ml` (`1a2b3c4d5e06`) sudah terimplementasi aktif. Artefak model ML dan `manifest.json` berada pada `app/modules/classification/artifacts/` (bukan direktori `ml/` kosong).
+
 ## 1. Tujuan, Konvensi Status & Catatan Audit
 
 Dokumen ini merumuskan rancangan evolusi data model backend (SQLAlchemy 2.x async + MySQL 8 InnoDB `utf8mb4_unicode_ci`) agar seluruh aturan bisnis **Phase 2.2.0** pada [business-rules.md](./business-rules.md) dapat diimplementasikan secara aman tanpa merusak fondasi yang sudah aktif.

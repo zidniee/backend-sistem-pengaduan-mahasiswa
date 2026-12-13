@@ -357,6 +357,7 @@ class WorkflowService:
             judul=row.judul,
             kategori_id=row.kategori_id,
             kategori_nama=row.kategori.nama if row.kategori is not None else None,
+            unit_tujuan_id=row.unit_tujuan_id,
             unit_tujuan=row.unit_tujuan,
             status_verifikasi=row.status_verifikasi.value,
             status=row.status.value,
@@ -424,6 +425,7 @@ class WorkflowService:
             alasan_pembatasan_publik=row.alasan_pembatasan_publik,
             kategori_id=row.kategori_id,
             kategori_nama=row.kategori.nama if row.kategori is not None else None,
+            unit_tujuan_id=row.unit_tujuan_id,
             unit_tujuan=row.unit_tujuan,
             fakultas_id=None if is_anon else row.fakultas_id,
             fakultas_nama=(

@@ -403,6 +403,7 @@ class DashboardAspirationListItem(BaseModel):
     judul: str
     kategori_id: Optional[int] = None
     kategori_nama: Optional[str] = None
+    unit_tujuan_id: Optional[int] = None
     unit_tujuan: Optional[str] = None
     status_verifikasi: str
     status: str
@@ -440,6 +441,7 @@ class DashboardAspirationDetailItem(BaseModel):
     alasan_pembatasan_publik: Optional[str] = None
     kategori_id: Optional[int] = None
     kategori_nama: Optional[str] = None
+    unit_tujuan_id: Optional[int] = None
     unit_tujuan: Optional[str] = None
     fakultas_id: Optional[int] = None
     fakultas_nama: Optional[str] = None

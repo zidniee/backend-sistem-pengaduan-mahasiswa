@@ -18,6 +18,7 @@ from app.modules.aspirations.models import (
 )
 from app.modules.classification.models import (
     PrediksiML,
+    RiwayatValidasiKlasifikasi,
     StatusInferensiML,
     StatusValidasiML,
 )
@@ -524,6 +525,168 @@ class DashboardRepository:
         )
         row = (await session.execute(stmt)).mappings().one()
         return {k: int(v or 0) for k, v in row.items()}
+
+    @classmethod
+    async def get_ml_distributions(
+        cls,
+        session: AsyncSession,
+        *,
+        period_start: Optional[datetime],
+        period_end: Optional[datetime],
+        kategori_id: Optional[int],
+        urgensi: Optional[UrgensiAspirasi],
+        unit_tujuan: Optional[str],
+        status: Optional[StatusAspirasi],
+    ) -> Dict[str, list[dict[str, Any]]]:
+        period_conditions = cls._build_period_conditions(
+            period_start=period_start,
+            period_end=period_end,
+            kategori_id=kategori_id,
+            urgensi=urgensi,
+            unit_tujuan=unit_tujuan,
+            status=status,
+        )
+        base_ml_conditions = [
+            PrediksiML.deleted_at.is_(None),
+            PrediksiML.status_inferensi == StatusInferensiML.BERHASIL,
+            *period_conditions,
+        ]
+
+        cat_stmt = (
+            select(
+                PrediksiML.prediksi_kategori_id.label("kategori_id"),
+                func.coalesce(Kategori.nama, "Belum Terpetakan").label("label"),
+                func.count(PrediksiML.id).label("jumlah"),
+            )
+            .select_from(PrediksiML)
+            .join(Aspirasi, PrediksiML.aspirasi_id == Aspirasi.id)
+            .outerjoin(Kategori, PrediksiML.prediksi_kategori_id == Kategori.id)
+            .where(*base_ml_conditions)
+            .group_by(PrediksiML.prediksi_kategori_id, Kategori.nama)
+            .order_by(func.count(PrediksiML.id).desc(), PrediksiML.prediksi_kategori_id.asc())
+        )
+        cat_rows = [dict(r) for r in (await session.execute(cat_stmt)).mappings().all()]
+
+        urg_stmt = (
+            select(
+                PrediksiML.prediksi_urgensi.label("urgensi"),
+                func.count(PrediksiML.id).label("jumlah"),
+            )
+            .select_from(PrediksiML)
+            .join(Aspirasi, PrediksiML.aspirasi_id == Aspirasi.id)
+            .where(*base_ml_conditions, PrediksiML.prediksi_urgensi.is_not(None))
+            .group_by(PrediksiML.prediksi_urgensi)
+        )
+        urg_rows = [dict(r) for r in (await session.execute(urg_stmt)).mappings().all()]
+
+        unit_label, unit_group_cols = build_target_unit_grouping(
+            PrediksiML.prediksi_unit_tujuan_id,
+            PrediksiML.prediksi_unit_tujuan,
+        )
+        unit_stmt = (
+            select(
+                unit_label.label("label"),
+                func.count(PrediksiML.id).label("jumlah"),
+            )
+            .select_from(PrediksiML)
+            .join(Aspirasi, PrediksiML.aspirasi_id == Aspirasi.id)
+            .outerjoin(UnitTujuan, PrediksiML.prediksi_unit_tujuan_id == UnitTujuan.id)
+            .where(
+                *base_ml_conditions,
+                or_(
+                    PrediksiML.prediksi_unit_tujuan_id.is_not(None),
+                    PrediksiML.prediksi_unit_tujuan.is_not(None),
+                ),
+            )
+            .group_by(*unit_group_cols)
+            .order_by(func.count(PrediksiML.id).desc(), unit_label.asc())
+        )
+        unit_rows = [dict(r) for r in (await session.execute(unit_stmt)).mappings().all()]
+
+        return {
+            "categories": cat_rows,
+            "urgencies": urg_rows,
+            "target_units": unit_rows,
+        }
+
+    @classmethod
+    async def get_recent_ml_predictions(
+        cls,
+        session: AsyncSession,
+        *,
+        period_start: Optional[datetime],
+        period_end: Optional[datetime],
+        kategori_id: Optional[int],
+        urgensi: Optional[UrgensiAspirasi],
+        unit_tujuan: Optional[str],
+        status: Optional[StatusAspirasi],
+        limit: int = 5,
+    ) -> List[PrediksiML]:
+        period_conditions = cls._build_period_conditions(
+            period_start=period_start,
+            period_end=period_end,
+            kategori_id=kategori_id,
+            urgensi=urgensi,
+            unit_tujuan=unit_tujuan,
+            status=status,
+        )
+        stmt = (
+            select(PrediksiML)
+            .join(Aspirasi, PrediksiML.aspirasi_id == Aspirasi.id)
+            .options(
+                selectinload(PrediksiML.aspirasi).selectinload(Aspirasi.kategori),
+                selectinload(PrediksiML.prediksi_kategori),
+                selectinload(PrediksiML.prediksi_unit_tujuan_ref),
+            )
+            .where(
+                PrediksiML.deleted_at.is_(None),
+                *period_conditions,
+            )
+            .order_by(PrediksiML.created_at.desc(), PrediksiML.id.desc())
+            .limit(limit)
+        )
+        return list((await session.execute(stmt)).scalars().all())
+
+    @classmethod
+    async def get_recent_ml_validations(
+        cls,
+        session: AsyncSession,
+        *,
+        period_start: Optional[datetime],
+        period_end: Optional[datetime],
+        kategori_id: Optional[int],
+        urgensi: Optional[UrgensiAspirasi],
+        unit_tujuan: Optional[str],
+        status: Optional[StatusAspirasi],
+        limit: int = 5,
+    ) -> List[RiwayatValidasiKlasifikasi]:
+        period_conditions = cls._build_period_conditions(
+            period_start=period_start,
+            period_end=period_end,
+            kategori_id=kategori_id,
+            urgensi=urgensi,
+            unit_tujuan=unit_tujuan,
+            status=status,
+        )
+        stmt = (
+            select(RiwayatValidasiKlasifikasi)
+            .join(Aspirasi, RiwayatValidasiKlasifikasi.aspirasi_id == Aspirasi.id)
+            .options(
+                selectinload(RiwayatValidasiKlasifikasi.aspirasi),
+                selectinload(RiwayatValidasiKlasifikasi.pengguna),
+                selectinload(RiwayatValidasiKlasifikasi.final_kategori),
+            )
+            .where(
+                RiwayatValidasiKlasifikasi.deleted_at.is_(None),
+                *period_conditions,
+            )
+            .order_by(
+                RiwayatValidasiKlasifikasi.created_at.desc(),
+                RiwayatValidasiKlasifikasi.id.desc(),
+            )
+            .limit(limit)
+        )
+        return list((await session.execute(stmt)).scalars().all())
 
     @classmethod
     async def get_top_attention_cases(

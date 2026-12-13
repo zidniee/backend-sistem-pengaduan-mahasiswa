@@ -5,6 +5,8 @@ from typing import List, Optional
 
 from pydantic import BaseModel, Field
 
+from app.modules.classification.api.schemas import MlModelReadinessSummary
+
 
 class DashboardFilterContext(BaseModel):
     """Echoed normalized query filters applied to dashboard aggregations."""
@@ -114,6 +116,62 @@ class MlSummaryCounts(BaseModel):
     corrected: int
 
 
+class MlTargetDistributionBucket(BaseModel):
+    """Single class count bucket inside ML prediction distributions."""
+
+    label: str
+    jumlah: int
+    kategori_id: Optional[int] = None
+
+
+class MlPredictionDistributions(BaseModel):
+    """Distribution of successful `prediksi_ml` outputs across the 3 canonical targets."""
+
+    kategori: List[MlTargetDistributionBucket] = Field(default_factory=list)
+    urgensi: List[MlTargetDistributionBucket] = Field(default_factory=list)
+    unit_tujuan: List[MlTargetDistributionBucket] = Field(default_factory=list)
+
+
+class DashboardMlPredictionPreviewItem(BaseModel):
+    """Recent actual `prediksi_ml` record for dashboard ML overview (zero reporter PII & zero raw scores)."""
+
+    id: int
+    aspirasi_id: int
+    kode_pelacakan: str
+    judul: str
+    prediksi_kategori_id: Optional[int] = None
+    prediksi_kategori_nama: Optional[str] = None
+    prediksi_urgensi: Optional[str] = None
+    prediksi_unit_tujuan_id: Optional[int] = None
+    prediksi_unit_tujuan: Optional[str] = None
+    final_kategori_nama: Optional[str] = None
+    final_urgensi: Optional[str] = None
+    final_unit_tujuan: Optional[str] = None
+    status_inferensi: str
+    status_validasi: str
+    model_version: Optional[str] = None
+    pesan_error_ringkas: Optional[str] = None
+    created_at: datetime
+
+
+class DashboardMlValidationPreviewItem(BaseModel):
+    """Recent Human-in-the-Loop classification validation/correction activity."""
+
+    id: int
+    aspirasi_id: int
+    prediksi_ml_id: Optional[int] = None
+    kode_pelacakan: str
+    judul: str
+    keputusan: str
+    sumber_mode: str
+    final_kategori_nama: Optional[str] = None
+    final_urgensi: str
+    final_unit_tujuan: Optional[str] = None
+    validator_nama: Optional[str] = None
+    validator_role: Optional[str] = None
+    created_at: datetime
+
+
 class AttentionCaseItem(BaseModel):
     """Privacy-safe attention case summary (top overdue/critical/escalated active cases; zero reporter PII)."""
 
@@ -177,6 +235,12 @@ class DashboardSummaryResponse(BaseModel):
     distribusi_unit_tujuan: List[TargetUnitDistributionItem]
     tren_bulanan: List[MonthlyTrendPoint]
     rekap_ml: MlSummaryCounts
+    ml_readiness: Optional[MlModelReadinessSummary] = None
+    distribusi_prediksi_ml: MlPredictionDistributions = Field(
+        default_factory=MlPredictionDistributions
+    )
+    prediksi_ml_terbaru: List[DashboardMlPredictionPreviewItem] = Field(default_factory=list)
+    validasi_ml_terbaru: List[DashboardMlValidationPreviewItem] = Field(default_factory=list)
     top_kasus_perhatian: List[AttentionCaseItem]
     aktivitas_terbaru: List[DashboardRecentActivityItem]
     agenda_mendatang: List[UpcomingAgendaItem]

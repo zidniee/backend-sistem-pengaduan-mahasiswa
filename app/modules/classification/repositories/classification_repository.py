@@ -26,6 +26,9 @@ class ClassificationRepository:
                 selectinload(Aspirasi.prediksi_ml_history).selectinload(
                     PrediksiML.prediksi_kategori
                 ),
+                selectinload(Aspirasi.prediksi_ml_history).selectinload(
+                    PrediksiML.prediksi_unit_tujuan_ref
+                ),
                 selectinload(Aspirasi.riwayat_validasi_klasifikasi).selectinload(
                     RiwayatValidasiKlasifikasi.pengguna
                 ),

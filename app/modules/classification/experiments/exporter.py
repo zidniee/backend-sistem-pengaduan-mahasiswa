@@ -111,7 +111,7 @@ def save_artifact_bundle(
             kategori=_dump_target(
                 category_model,
                 "svm_kategori.joblib",
-                disabled_note="Kategori belum dilatih (O-01 OPEN).",
+                disabled_note="Kategori belum dilatih.",
             ),
             urgensi=_dump_target(
                 priority_model,
@@ -121,7 +121,7 @@ def save_artifact_bundle(
             unit_tujuan=_dump_target(
                 target_unit_model,
                 "svm_unit_tujuan.joblib",
-                disabled_note="Unit tujuan ditahan hingga O-02 ditetapkan.",
+                disabled_note="Unit tujuan belum dilatih.",
             ),
         ),
     )
