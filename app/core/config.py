@@ -1,4 +1,5 @@
 from functools import lru_cache
+import os
 from pathlib import Path
 from typing import List, Literal, Optional, Union
 
@@ -9,13 +10,22 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 
 
+def resolve_env_file_path() -> Path:
+    """Resolve active env file path via optional ENV_FILE override, defaulting to ROOT_DIR/.env."""
+    raw = os.getenv("ENV_FILE", "").strip()
+    if not raw:
+        return ROOT_DIR / ".env"
+    candidate = Path(raw)
+    return candidate if candidate.is_absolute() else (ROOT_DIR / candidate)
+
+
 class Settings(BaseSettings):
-    """Application settings loaded from environment variables (.env).
+    """Application settings loaded from environment variables (.env or ENV_FILE).
     Configured specifically for Sistem Manajemen Aspirasi Mahasiswa DPM UMS.
     """
 
     model_config = SettingsConfigDict(
-        env_file=ROOT_DIR / ".env",
+        env_file=resolve_env_file_path(),
         env_file_encoding="utf-8",
         case_sensitive=False,
         populate_by_name=True,

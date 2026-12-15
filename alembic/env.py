@@ -15,8 +15,14 @@ root_dir = Path(__file__).resolve().parents[1]
 if str(root_dir) not in sys.path:
     sys.path.append(str(root_dir))
 
-# Load environment variables from .env file
-load_dotenv(dotenv_path=root_dir / ".env")
+# Load environment variables from ENV_FILE override or default .env file
+_raw_env_file = os.getenv("ENV_FILE", "").strip()
+_env_path = (
+    (Path(_raw_env_file) if Path(_raw_env_file).is_absolute() else (root_dir / _raw_env_file))
+    if _raw_env_file
+    else (root_dir / ".env")
+)
+load_dotenv(dotenv_path=_env_path)
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.advocacy.models import ModePrivasiEkspor
-from app.modules.aspirations.models import ModeIdentitas, StatusAspirasi
+from app.modules.aspirations.models import ModeIdentitas, StatusAspirasi, StatusVerifikasi
 from app.modules.reports.repository import ReportsRepository
 from app.modules.reports.schemas import (
     ReportChartItem,
@@ -22,26 +22,44 @@ from app.modules.reports.schemas import (
 REDACTED_SECRET_NARRATIVE = "[Disensor — Kasus Rahasia]"
 ANONYMOUS_LABEL = "Anonim (Dilindungi)"
 
+_VERIFICATION_STATUS_LABELS: Dict[str, str] = {
+    StatusVerifikasi.MENUNGGU_VERIFIKASI.value: "Menunggu Verifikasi",
+    StatusVerifikasi.BUTUH_INFO.value: "Perlu Info Tambahan",
+    StatusVerifikasi.DITERIMA.value: "Diterima (Non-Kasus)",
+    StatusVerifikasi.DITERUSKAN_KASUS.value: "Diteruskan ke Kasus",
+    StatusVerifikasi.DITOLAK.value: "Ditolak",
+}
+_ML_VALIDATION_LABELS: Dict[str, str] = {
+    "pending": "Menunggu Validasi",
+    "approved": "Disetujui Pengurus",
+    "corrected": "Dikoreksi Pengurus",
+}
+_GRANULARITY_LABELS: Dict[str, str] = {
+    "day": "Harian",
+    "week": "Mingguan",
+    "month": "Bulanan",
+}
+
 _REPORT_METADATA: Dict[ReportType, Tuple[str, str]] = {
     ReportType.REKAP_ASPIRASI: (
         "Laporan Rekapitulasi Aspirasi Mahasiswa",
-        "Analisis penerimaan, karakteristik isu, verifikasi intake, dan hasil klasifikasi ML.",
+        "Analisis penerimaan, karakteristik isu, verifikasi awal, dan rekomendasi klasifikasi.",
     ),
     ReportType.REKAP_KASUS: (
         "Laporan Rekapitulasi Kasus Operasional",
-        "Analisis penanganan aspirasi terpromosi menjadi kasus, PIC aktif, dan status SLA.",
+        "Analisis penanganan aspirasi yang diteruskan menjadi kasus, penanggung jawab, dan status tenggat.",
     ),
     ReportType.KINERJA_SLA: (
         "Laporan Evaluasi Kinerja SLA Penanganan Kasus",
-        "Pengukuran kepatuhan SLA, waktu respons awal, durasi penyelesaian, dan kinerja PIC.",
+        "Pengukuran kepatuhan tenggat waktu, kecepatan respons awal, dan durasi penyelesaian kasus.",
     ),
     ReportType.PEMETAAN_ISU: (
         "Laporan Pemetaan Isu & Rekomendasi Strategis",
-        "Agregasi klaster isu dominan per kategori, unit, lokasi/fakultas, dan Bank Isu bebas PII.",
+        "Agregasi klaster isu dominan per kategori, unit tujuan, fakultas/lokasi, serta Bank Isu tanpa identitas pelapor.",
     ),
     ReportType.AKTIVITAS_ADVOKASI: (
         "Laporan Aktivitas Advokasi & Agenda Parlemen",
-        "Rekapitulasi log audiensi kampus, aspirasi tertaut, dan agenda kelembagaan Komisi I.",
+        "Rekapitulasi log audiensi kampus, aspirasi terkait, dan agenda kelembagaan Komisi I.",
     ),
 }
 
@@ -149,7 +167,7 @@ class AnalyticsCore:
         if ctx.report_type == ReportType.REKAP_ASPIRASI:
             cols = [
                 ReportTableColumn(key="kode_pelacakan", label="Nomor Tiket"),
-                ReportTableColumn(key="created_at", label="Tanggal Masuk (UTC)", data_type="datetime"),
+                ReportTableColumn(key="created_at", label="Tanggal Masuk (WIB)", data_type="datetime"),
                 ReportTableColumn(key="kategori_nama", label="Kategori"),
                 ReportTableColumn(key="urgensi", label="Tingkat Urgensi"),
                 ReportTableColumn(key="unit_tujuan", label="Unit Tujuan"),
@@ -164,13 +182,13 @@ class AnalyticsCore:
         if ctx.report_type == ReportType.REKAP_KASUS:
             cols = [
                 ReportTableColumn(key="nomor_kasus", label="Nomor Kasus"),
-                ReportTableColumn(key="tanggal_pembukaan", label="Tanggal Pembukaan (UTC)", data_type="datetime"),
+                ReportTableColumn(key="tanggal_pembukaan", label="Tanggal Pembukaan (WIB)", data_type="datetime"),
                 ReportTableColumn(key="kategori_nama", label="Kategori"),
                 ReportTableColumn(key="urgensi", label="Urgensi"),
                 ReportTableColumn(key="unit_tujuan", label="Unit Tujuan"),
-                ReportTableColumn(key="penanggung_jawab_nama", label="Penanggung Jawab Aktif"),
+                ReportTableColumn(key="penanggung_jawab_nama", label="Penanggung Jawab"),
                 ReportTableColumn(key="status", label="Status Penanganan"),
-                ReportTableColumn(key="tenggat_sla", label="Tenggat SLA (UTC)", data_type="datetime"),
+                ReportTableColumn(key="tenggat_sla", label="Tenggat SLA (WIB)", data_type="datetime"),
                 ReportTableColumn(key="status_sla", label="Status SLA"),
                 ReportTableColumn(key="hasil_akhir", label="Hasil Akhir"),
             ]
@@ -182,12 +200,12 @@ class AnalyticsCore:
             return [
                 ReportTableColumn(key="nomor_kasus", label="Nomor Kasus"),
                 ReportTableColumn(key="penanggung_jawab_nama", label="Penanggung Jawab"),
-                ReportTableColumn(key="created_at", label="Waktu Masuk (UTC)", data_type="datetime"),
-                ReportTableColumn(key="direspons_pertama_pada", label="Waktu Respons (UTC)", data_type="datetime"),
-                ReportTableColumn(key="selesai_pada", label="Waktu Penyelesaian (UTC)", data_type="datetime"),
-                ReportTableColumn(key="durasi_penanganan_jam", label="Durasi Penanganan (Jam)", data_type="number"),
-                ReportTableColumn(key="tenggat_sla", label="Tenggat SLA (UTC)", data_type="datetime"),
-                ReportTableColumn(key="status_kepatuhan_sla", label="Status Kepatuhan SLA"),
+                ReportTableColumn(key="created_at", label="Waktu Masuk (WIB)", data_type="datetime"),
+                ReportTableColumn(key="direspons_pertama_pada", label="Waktu Respons (WIB)", data_type="datetime"),
+                ReportTableColumn(key="selesai_pada", label="Waktu Selesai (WIB)", data_type="datetime"),
+                ReportTableColumn(key="durasi_penanganan_jam", label="Durasi (Jam)", data_type="number"),
+                ReportTableColumn(key="tenggat_sla", label="Tenggat SLA (WIB)", data_type="datetime"),
+                ReportTableColumn(key="status_kepatuhan_sla", label="Kepatuhan SLA"),
             ]
 
         if ctx.report_type == ReportType.PEMETAAN_ISU:
@@ -230,18 +248,20 @@ class AnalyticsCore:
                 ml_unit = row.get("ml_unit_tujuan") or "-"
                 ml_urg = _enum_str(row.get("ml_urgensi")) or "-"
                 if inf_status == "berhasil":
-                    cls_text = f"{ml_urg} | {ml_unit} ({val_status or 'pending'})"
+                    val_label = _ML_VALIDATION_LABELS.get(val_status or "pending", "Menunggu Validasi")
+                    cls_text = f"{ml_urg} | {ml_unit} ({val_label})"
                 elif inf_status == "gagal":
-                    cls_text = "Inferensi Gagal (Manual/Retry)"
+                    cls_text = "Klasifikasi Manual / Perlu Ulang"
                 else:
-                    cls_text = "Belum Diprediksi"
+                    cls_text = "Belum Diklasifikasikan"
+                raw_verif = _enum_str(row.get("status_verifikasi"))
                 item: Dict[str, Any] = {
                     "kode_pelacakan": row["kode_pelacakan"],
                     "created_at": _utc_iso(row.get("created_at")),
                     "kategori_nama": row.get("kategori_nama") or "Belum Dikategorikan",
                     "urgensi": _enum_str(row.get("urgensi")),
                     "unit_tujuan": row.get("unit_tujuan") or "Belum Ditentukan",
-                    "status_verifikasi": _enum_str(row.get("status_verifikasi")),
+                    "status_verifikasi": _VERIFICATION_STATUS_LABELS.get(raw_verif or "", raw_verif or "-"),
                     "hasil_klasifikasi": cls_text,
                     "status": _enum_str(row.get("status")),
                 }
@@ -365,7 +385,7 @@ class AnalyticsCore:
                     label="Total Aspirasi",
                     value=float(cur["total_aspirasi"]),
                     unit="aspirasi",
-                    formula="COUNT(aspirasi.id WHERE deleted_at IS NULL)",
+                    formula="Seluruh aspirasi aktif yang masuk pada periode terpilih",
                     numerator=cur["total_aspirasi"],
                     denominator=cur["total_aspirasi"],
                     comparison=_compare(float(cur["total_aspirasi"]), float(prev["total_aspirasi"]) if prev else None, ctx.previous_period_label),
@@ -375,7 +395,7 @@ class AnalyticsCore:
                     label="Aspirasi Terverifikasi",
                     value=float(cur["aspirasi_terverifikasi"]),
                     unit="aspirasi",
-                    formula="COUNT(status_verifikasi IN ('diterima', 'diteruskan_kasus'))",
+                    formula="Aspirasi yang diterima maupun diteruskan menjadi kasus aktif",
                     numerator=cur["aspirasi_terverifikasi"],
                     denominator=cur["total_aspirasi"],
                     comparison=_compare(float(cur["aspirasi_terverifikasi"]), float(prev["aspirasi_terverifikasi"]) if prev else None, ctx.previous_period_label),
@@ -385,7 +405,7 @@ class AnalyticsCore:
                     label="Diteruskan Menjadi Kasus",
                     value=float(cur["aspirasi_diteruskan_kasus"]),
                     unit="kasus",
-                    formula="COUNT(status_verifikasi = 'diteruskan_kasus' AND nomor_kasus IS NOT NULL)",
+                    formula="Aspirasi terverifikasi yang dipromosikan menjadi kasus operasional",
                     numerator=cur["aspirasi_diteruskan_kasus"],
                     denominator=cur["total_aspirasi"],
                     comparison=_compare(float(cur["aspirasi_diteruskan_kasus"]), float(prev["aspirasi_diteruskan_kasus"]) if prev else None, ctx.previous_period_label),
@@ -395,18 +415,25 @@ class AnalyticsCore:
                     label="Belum Diverifikasi",
                     value=float(cur["aspirasi_belum_diverifikasi"]),
                     unit="aspirasi",
-                    formula="COUNT(status_verifikasi IN ('menunggu_verifikasi', 'butuh_info'))",
+                    formula="Aspirasi yang masih menunggu verifikasi awal atau info tambahan",
                     numerator=cur["aspirasi_belum_diverifikasi"],
                     denominator=cur["total_aspirasi"],
                     comparison=_compare(float(cur["aspirasi_belum_diverifikasi"]), float(prev["aspirasi_belum_diverifikasi"]) if prev else None, ctx.previous_period_label),
                 ),
             ]
+            verif_chart_rows = [
+                {
+                    "label": _VERIFICATION_STATUS_LABELS.get(str(r.get("label") or ""), str(r.get("label") or "-")),
+                    "total": int(r.get("total") or 0),
+                }
+                for r in ch["verification_statuses"]
+            ]
             charts = [
                 ReportChartItem(
                     key="aspiration_trend",
-                    title=f"Tren Aspirasi Masuk ({ch['granularity']})",
+                    title=f"Tren Aspirasi Masuk ({_GRANULARITY_LABELS.get(ch['granularity'], ch['granularity'])})",
                     type="line",
-                    description="Volume aspirasi masuk per interval waktu UTC",
+                    description="Volume aspirasi masuk pada rentang waktu terpilih",
                     x_key="period",
                     series=[ReportChartSeries(key="total", label="Jumlah Aspirasi")],
                     data=ch["trend"],
@@ -424,7 +451,7 @@ class AnalyticsCore:
                     key="urgency_distribution",
                     title="Distribusi Tingkat Urgensi",
                     type="bar",
-                    description="Jumlah aspirasi per urgensi",
+                    description="Jumlah aspirasi berdasarkan urgensi",
                     x_key="label",
                     series=[ReportChartSeries(key="total", label="Jumlah")],
                     data=ch["urgencies"],
@@ -433,33 +460,33 @@ class AnalyticsCore:
                     key="verification_status_distribution",
                     title="Distribusi Status Verifikasi",
                     type="bar",
-                    description="Sebaran status verifikasi intake",
+                    description="Sebaran status verifikasi awal aspirasi",
                     x_key="label",
                     series=[ReportChartSeries(key="total", label="Jumlah")],
-                    data=ch["verification_statuses"],
+                    data=verif_chart_rows,
                 ),
                 ReportChartItem(
                     key="target_unit_distribution",
                     title="Distribusi Unit Tujuan",
                     type="bar",
-                    description="Sebaran unit/biro tujuan UMS",
+                    description="Sebaran unit atau biro tujuan UMS",
                     x_key="label",
                     series=[ReportChartSeries(key="total", label="Jumlah")],
                     data=ch["target_units"],
                 ),
                 ReportChartItem(
                     key="ml_vs_human_validation",
-                    title="Klasifikasi ML vs Validasi Manusia",
+                    title="Klasifikasi Otomatis vs Validasi Pengurus",
                     type="bar",
-                    description="Rekap inferensi ML dan keputusan validasi HITL",
+                    description="Rekap rekomendasi klasifikasi otomatis dan peninjauan pengurus",
                     x_key="label",
                     series=[ReportChartSeries(key="total", label="Jumlah")],
                     data=[
-                        {"label": "Inferensi Berhasil", "total": ml["inferensi_berhasil"]},
-                        {"label": "Inferensi Gagal", "total": ml["inferensi_gagal"]},
+                        {"label": "Klasifikasi Berhasil", "total": ml["inferensi_berhasil"]},
+                        {"label": "Klasifikasi Gagal", "total": ml["inferensi_gagal"]},
                         {"label": "Menunggu Validasi", "total": ml["pending"]},
-                        {"label": "Disetujui (Approved)", "total": ml["approved"]},
-                        {"label": "Dikoreksi (Corrected)", "total": ml["corrected"]},
+                        {"label": "Disetujui Pengurus", "total": ml["approved"]},
+                        {"label": "Dikoreksi Pengurus", "total": ml["corrected"]},
                     ],
                 ),
             ]
@@ -535,7 +562,7 @@ class AnalyticsCore:
                         label="Total Kasus",
                         value=float(tot),
                         unit="kasus",
-                        formula="COUNT(status_verifikasi = 'diteruskan_kasus' AND nomor_kasus IS NOT NULL)",
+                        formula="Seluruh aspirasi yang telah diteruskan menjadi kasus operasional",
                         numerator=tot,
                         denominator=tot,
                         comparison=_compare(float(tot), float(prev["total_kasus"]) if prev else None, ctx.previous_period_label),
@@ -545,7 +572,7 @@ class AnalyticsCore:
                         label="Kasus Aktif",
                         value=float(cur["kasus_aktif"]),
                         unit="kasus",
-                        formula="COUNT(kasus WHERE status IN ('Ditinjau', 'Ditindaklanjuti', 'Menunggu Tanggapan'))",
+                        formula="Kasus berstatus Ditinjau, Ditindaklanjuti, atau Menunggu Tanggapan",
                         numerator=cur["kasus_aktif"],
                         denominator=tot,
                         comparison=_compare(float(cur["kasus_aktif"]), float(prev["kasus_aktif"]) if prev else None, ctx.previous_period_label),
@@ -555,7 +582,7 @@ class AnalyticsCore:
                         label="Kasus Selesai",
                         value=float(done),
                         unit="kasus",
-                        formula="COUNT(kasus WHERE status = 'Selesai')",
+                        formula="Kasus operasional yang telah selesai ditangani",
                         numerator=done,
                         denominator=tot,
                         comparison=_compare(float(done), float(prev["kasus_selesai"]) if prev else None, ctx.previous_period_label),
@@ -565,7 +592,7 @@ class AnalyticsCore:
                         label="Kasus Melewati SLA",
                         value=float(cur["kasus_melewati_sla"]),
                         unit="kasus",
-                        formula="COUNT((status != 'Selesai' AND tenggat_sla < NOW_UTC) OR (status = 'Selesai' AND selesai_pada > tenggat_sla))",
+                        formula="Kasus bertenggat yang melewati batas waktu penyelesaian SLA",
                         numerator=cur["kasus_melewati_sla"],
                         denominator=sla_den,
                         excluded_count=tot - sla_den,
@@ -578,7 +605,7 @@ class AnalyticsCore:
                         display_text="Belum Tersedia" if cur["avg_response_hours"] is None else None,
                         unit="jam",
                         available=cur["avg_response_hours"] is not None,
-                        formula="AVG(TIMESTAMPDIFF(MINUTE, created_at, direspons_pertama_pada) / 60.0)",
+                        formula="Rata-rata selisih waktu masuk hingga respons pertama kasus (jam)",
                         numerator=cur["kasus_terrespons"],
                         denominator=tot,
                         excluded_count=tot - cur["kasus_terrespons"],
@@ -591,7 +618,7 @@ class AnalyticsCore:
                         display_text="Belum Tersedia" if cur["avg_resolution_days"] is None else None,
                         unit="hari",
                         available=cur["avg_resolution_days"] is not None,
-                        formula="AVG(TIMESTAMPDIFF(HOUR, created_at, selesai_pada) / 24.0 WHERE status = 'Selesai')",
+                        formula="Rata-rata durasi sejak aspirasi masuk hingga kasus dinyatakan Selesai (hari)",
                         numerator=done,
                         denominator=tot,
                         excluded_count=tot - done,
@@ -610,9 +637,9 @@ class AnalyticsCore:
                     ),
                     ReportChartItem(
                         key="case_open_vs_close_trend",
-                        title=f"Tren Pembukaan & Penyelesaian Kasus ({ch['granularity']})",
+                        title=f"Tren Pembukaan & Penyelesaian Kasus ({_GRANULARITY_LABELS.get(ch['granularity'], ch['granularity'])})",
                         type="line",
-                        description="Perbandingan kasus dibuka vs diselesaikan per interval UTC",
+                        description="Perbandingan kasus dibuka dan diselesaikan pada rentang waktu terpilih",
                         x_key="period",
                         series=[
                             ReportChartSeries(key="opened", label="Kasus Dibuka"),
@@ -679,7 +706,7 @@ class AnalyticsCore:
                     label="Total Kasus Dasar Pengukuran",
                     value=float(tot),
                     unit="kasus",
-                    formula="COUNT(kasus terpromosi; kasus tanpa tenggat_sla dikecualikan dari rasio SLA)",
+                    formula="Seluruh kasus aktif dan selesai; kasus tanpa tenggat dikecualikan dari rasio kepatuhan SLA",
                     numerator=tot,
                     denominator=tot,
                     excluded_count=tot - sla_den,
@@ -692,7 +719,7 @@ class AnalyticsCore:
                     display_text="Belum Tersedia" if res_rate is None else None,
                     unit="%",
                     available=res_rate is not None,
-                    formula="(COUNT(status = 'Selesai') / COUNT(total_kasus)) * 100",
+                    formula="Persentase kasus berstatus Selesai terhadap seluruh kasus periode terpilih",
                     numerator=done,
                     denominator=tot,
                     excluded_count=0,
@@ -705,7 +732,7 @@ class AnalyticsCore:
                     display_text="Belum Tersedia" if cur["avg_response_hours"] is None else None,
                     unit="jam",
                     available=cur["avg_response_hours"] is not None,
-                    formula="AVG(TIMESTAMPDIFF(MINUTE, created_at, direspons_pertama_pada)/60.0) WHERE direspons_pertama_pada IS NOT NULL",
+                    formula="Rata-rata selisih waktu masuk hingga respons pertama kasus (jam)",
                     numerator=cur["kasus_terrespons"],
                     denominator=tot,
                     excluded_count=tot - cur["kasus_terrespons"],
@@ -718,7 +745,7 @@ class AnalyticsCore:
                     display_text="Belum Tersedia" if cur["avg_resolution_days"] is None else None,
                     unit="hari",
                     available=cur["avg_resolution_days"] is not None,
-                    formula="AVG(TIMESTAMPDIFF(HOUR, created_at, selesai_pada)/24.0) WHERE status = 'Selesai' AND selesai_pada IS NOT NULL",
+                    formula="Rata-rata lama penanganan kasus selesai sejak tanggal masuk (hari)",
                     numerator=done,
                     denominator=tot,
                     excluded_count=tot - done,
@@ -729,7 +756,7 @@ class AnalyticsCore:
                     label="Jumlah Kasus Melewati SLA",
                     value=float(cur["kasus_melewati_sla"]),
                     unit="kasus",
-                    formula="COUNT(tenggat_sla IS NOT NULL AND ((status != 'Selesai' AND tenggat_sla < NOW_UTC) OR (status = 'Selesai' AND selesai_pada > tenggat_sla)))",
+                    formula="Kasus bertenggat yang melewati batas waktu penyelesaian atau selesai melebihi tenggat",
                     numerator=cur["kasus_melewati_sla"],
                     denominator=sla_den,
                     excluded_count=tot - sla_den,
@@ -742,7 +769,7 @@ class AnalyticsCore:
                     display_text="Belum Tersedia" if sla_rate is None else None,
                     unit="%",
                     available=sla_rate is not None,
-                    formula="(COUNT(tenggat_sla IS NOT NULL AND NOT breach) / COUNT(tenggat_sla IS NOT NULL)) * 100",
+                    formula="Persentase kasus bertenggat yang sesuai atau berada dalam batas SLA",
                     numerator=sla_ok,
                     denominator=sla_den,
                     excluded_count=tot - sla_den,
@@ -765,7 +792,7 @@ class AnalyticsCore:
             charts = [
                 ReportChartItem(
                     key="sla_compliance_trend",
-                    title=f"Tren Kepatuhan SLA ({ch['granularity']})",
+                    title=f"Tren Kepatuhan SLA ({_GRANULARITY_LABELS.get(ch['granularity'], ch['granularity'])})",
                     type="line",
                     description="Persentase kepatuhan SLA dan jumlah keterlambatan per periode",
                     x_key="period",
@@ -777,7 +804,7 @@ class AnalyticsCore:
                 ),
                 ReportChartItem(
                     key="avg_resolution_trend",
-                    title=f"Tren Rata-rata Waktu Penyelesaian ({ch['granularity']})",
+                    title=f"Tren Rata-rata Waktu Penyelesaian ({_GRANULARITY_LABELS.get(ch['granularity'], ch['granularity'])})",
                     type="line",
                     description="Rata-rata durasi penyelesaian kasus selesai (hari)",
                     x_key="period",
@@ -869,7 +896,7 @@ class AnalyticsCore:
                     label="Total Isu Dianalisis",
                     value=float(cur["total_isu"]),
                     unit="aspirasi",
-                    formula="COUNT(aspirasi.id WHERE deleted_at IS NULL)",
+                    formula="Seluruh aspirasi aktif pada klaster pemetaan isu di periode terpilih",
                     numerator=cur["total_isu"],
                     denominator=cur["total_isu"],
                     comparison=_compare(float(cur["total_isu"]), float(prev["total_isu"]) if prev else None, ctx.previous_period_label),
@@ -881,7 +908,7 @@ class AnalyticsCore:
                     display_text=cur["dominant_category_name"] or "Belum Tersedia",
                     unit="aspirasi",
                     available=cur["dominant_category_name"] is not None,
-                    formula="TOP 1 GROUP BY kategori_id ORDER BY COUNT(*) DESC",
+                    formula="Kategori dengan jumlah aspirasi terbanyak pada periode terpilih",
                     numerator=cur["dominant_category_count"],
                     denominator=cur["total_isu"],
                 ),
@@ -892,7 +919,7 @@ class AnalyticsCore:
                     display_text=cur["dominant_unit_name"] or "Belum Tersedia",
                     unit="aspirasi",
                     available=cur["dominant_unit_name"] is not None,
-                    formula="TOP 1 GROUP BY unit_tujuan ORDER BY COUNT(*) DESC",
+                    formula="Unit atau biro yang paling sering menerima aspirasi mahasiswa",
                     numerator=cur["dominant_unit_count"],
                     denominator=cur["total_isu"],
                 ),
@@ -901,7 +928,7 @@ class AnalyticsCore:
                     label="Isu Urgensi Tinggi & Kritis",
                     value=float(cur["tinggi_kritis"]),
                     unit="aspirasi",
-                    formula="COUNT(urgensi IN ('Tinggi', 'Kritis'))",
+                    formula="Aspirasi dengan tingkat urgensi Tinggi atau Kritis",
                     numerator=cur["tinggi_kritis"],
                     denominator=cur["total_isu"],
                     comparison=_compare(float(cur["tinggi_kritis"]), float(prev["tinggi_kritis"]) if prev else None, ctx.previous_period_label),
@@ -911,7 +938,7 @@ class AnalyticsCore:
                     label="Rekomendasi Isu Dibuat",
                     value=float(cur["total_rekomendasi"]),
                     unit="rekomendasi",
-                    formula="COUNT(rekomendasi_isu.id WHERE deleted_at IS NULL)",
+                    formula="Jumlah rekomendasi kebijakan aktif pada Bank Isu Komisi I",
                     numerator=cur["total_rekomendasi"],
                     denominator=cur["total_rekomendasi"],
                     comparison=_compare(float(cur["total_rekomendasi"]), float(prev["total_rekomendasi"]) if prev else None, ctx.previous_period_label),
@@ -922,7 +949,7 @@ class AnalyticsCore:
                     key="issue_by_category",
                     title="Distribusi Isu per Kategori",
                     type="bar",
-                    description="Agregasi isu berdasarkan kategori tanpa PII",
+                    description="Agregasi isu berdasarkan kategori tanpa identitas pelapor",
                     x_key="label",
                     series=[ReportChartSeries(key="total", label="Jumlah Isu")],
                     data=[{"label": str(r["label"]), "total": int(r["total"] or 0)} for r in ch["categories"]],
@@ -940,7 +967,7 @@ class AnalyticsCore:
                     key="issue_by_target_unit",
                     title="Distribusi Isu per Unit Tujuan",
                     type="bar",
-                    description="Jumlah isu menurut biro/unit tujuan",
+                    description="Jumlah isu menurut biro atau unit tujuan",
                     x_key="label",
                     series=[ReportChartSeries(key="total", label="Jumlah Isu")],
                     data=ch["target_units"],
@@ -949,16 +976,16 @@ class AnalyticsCore:
                     key="issue_by_faculty_or_location",
                     title="Distribusi Fakultas / Lokasi",
                     type="bar",
-                    description="Agregasi asal fakultas/lokasi tanpa identitas mahasiswa",
+                    description="Agregasi asal fakultas atau lokasi tanpa identitas mahasiswa",
                     x_key="label",
                     series=[ReportChartSeries(key="total", label="Jumlah Isu")],
                     data=ch["faculties_or_locations"],
                 ),
                 ReportChartItem(
                     key="issue_trend",
-                    title=f"Tren Kemunculan Isu ({ch['granularity']})",
+                    title=f"Tren Kemunculan Isu ({_GRANULARITY_LABELS.get(ch['granularity'], ch['granularity'])})",
                     type="line",
-                    description="Tren isu mahasiswa per interval UTC",
+                    description="Tren isu mahasiswa pada rentang waktu terpilih",
                     x_key="period",
                     series=[ReportChartSeries(key="total", label="Jumlah Isu")],
                     data=ch["trend"],
@@ -1015,7 +1042,7 @@ class AnalyticsCore:
                 label="Jumlah Audiensi",
                 value=float(cur["total_audiensi"]),
                 unit="kegiatan",
-                formula="COUNT(audiensi.id WHERE deleted_at IS NULL)",
+                formula="Seluruh kegiatan audiensi kampus pada periode terpilih",
                 numerator=cur["total_audiensi"],
                 denominator=cur["total_aktivitas"],
                 comparison=_compare(float(cur["total_audiensi"]), float(prev["total_audiensi"]) if prev else None, ctx.previous_period_label),
@@ -1025,7 +1052,7 @@ class AnalyticsCore:
                 label="Audiensi Terlaksana",
                 value=float(cur["audiensi_terlaksana"]),
                 unit="kegiatan",
-                formula="COUNT(audiensi WHERE status = 'Terlaksana')",
+                formula="Kegiatan audiensi kampus yang sudah selesai dilaksanakan",
                 numerator=cur["audiensi_terlaksana"],
                 denominator=cur["total_audiensi"],
                 comparison=_compare(float(cur["audiensi_terlaksana"]), float(prev["audiensi_terlaksana"]) if prev else None, ctx.previous_period_label),
@@ -1035,7 +1062,7 @@ class AnalyticsCore:
                 label="Audiensi Terjadwal",
                 value=float(cur["audiensi_terjadwal"]),
                 unit="kegiatan",
-                formula="COUNT(audiensi WHERE status = 'Terjadwal')",
+                formula="Kegiatan audiensi yang telah dijadwalkan untuk dilaksanakan",
                 numerator=cur["audiensi_terjadwal"],
                 denominator=cur["total_audiensi"],
                 comparison=_compare(float(cur["audiensi_terjadwal"]), float(prev["audiensi_terjadwal"]) if prev else None, ctx.previous_period_label),
@@ -1045,7 +1072,7 @@ class AnalyticsCore:
                 label="Audiensi Menunggu Tindak Lanjut",
                 value=float(cur["audiensi_menunggu_tl"]),
                 unit="kegiatan",
-                formula="COUNT(audiensi WHERE status = 'Menunggu Tindak Lanjut')",
+                formula="Audiensi yang masih menunggu langkah tindak lanjut lanjutan",
                 numerator=cur["audiensi_menunggu_tl"],
                 denominator=cur["total_audiensi"],
                 comparison=_compare(float(cur["audiensi_menunggu_tl"]), float(prev["audiensi_menunggu_tl"]) if prev else None, ctx.previous_period_label),
@@ -1055,7 +1082,7 @@ class AnalyticsCore:
                 label="Jumlah Agenda Parlemen",
                 value=float(cur["total_agenda_parlemen"]),
                 unit="agenda",
-                formula="COUNT(agenda_parlemen.id WHERE deleted_at IS NULL)",
+                formula="Seluruh agenda rapat atau sidang kelembagaan Komisi I pada periode terpilih",
                 numerator=cur["total_agenda_parlemen"],
                 denominator=cur["total_aktivitas"],
                 comparison=_compare(float(cur["total_agenda_parlemen"]), float(prev["total_agenda_parlemen"]) if prev else None, ctx.previous_period_label),
@@ -1065,7 +1092,7 @@ class AnalyticsCore:
                 label="Total Aktivitas Advokasi",
                 value=float(cur["total_aktivitas"]),
                 unit="aktivitas",
-                formula="COUNT(audiensi) + COUNT(agenda_parlemen)",
+                formula="Gabungan seluruh kegiatan audiensi kampus dan agenda kelembagaan",
                 numerator=cur["total_aktivitas"],
                 denominator=cur["total_aktivitas"],
                 comparison=_compare(float(cur["total_aktivitas"]), float(prev["total_aktivitas"]) if prev else None, ctx.previous_period_label),
@@ -1074,7 +1101,7 @@ class AnalyticsCore:
         charts = [
             ReportChartItem(
                 key="advocacy_activity_trend",
-                title=f"Tren Aktivitas Advokasi ({ch['granularity']})",
+                title=f"Tren Aktivitas Advokasi ({_GRANULARITY_LABELS.get(ch['granularity'], ch['granularity'])})",
                 type="line",
                 description="Tren jumlah audiensi dan agenda parlemen",
                 x_key="period",

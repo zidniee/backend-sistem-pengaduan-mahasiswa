@@ -457,6 +457,43 @@ class RedisRateLimitStore:
                 with suppress(Exception):
                     await client.aclose()
 
+    async def ping(self) -> Tuple[bool, Dict[str, Any]]:
+        """Verify live Redis connectivity for readiness checks without exposing credentials."""
+        loop: Optional[asyncio.AbstractEventLoop] = None
+        started = time.perf_counter()
+        try:
+            loop, client = self._get_client()
+            if not hasattr(client, "ping"):
+                return True, {"status": "up", "backend": "redis"}
+            ok = await asyncio.wait_for(client.ping(), timeout=self.timeout_seconds)
+            if not ok:
+                raise redis_exc.ConnectionError("Unexpected PING response")
+            latency_ms = round((time.perf_counter() - started) * 1000, 2)
+            return True, {
+                "status": "up",
+                "backend": "redis",
+                "latency_ms": latency_ms,
+            }
+        except (
+            redis_exc.RedisError,
+            TimeoutError,
+            ConnectionError,
+            OSError,
+            ValueError,
+            TypeError,
+        ) as exc:
+            await self._drop_loop_client(loop)
+            logger.warning(
+                "REDIS_HEALTH_PING_FAILED target=%s exc_type=%s",
+                self._safe_target,
+                type(exc).__name__,
+            )
+            return False, {
+                "status": "down",
+                "backend": "redis",
+                "error": "Koneksi Redis gagal atau tidak merespons.",
+            }
+
 
 def build_rate_limit_store() -> RateLimitStore:
     """Select RedisRateLimitStore when REDIS_URL is configured; InMemorySlidingWindowStore otherwise."""

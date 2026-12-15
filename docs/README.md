@@ -27,6 +27,7 @@ Direktori `docs/` ini menghimpun seluruh catatan implementasi teknis, laporan pe
 | **`AUTH-01` – `AUTH-04`** | Login Cookie `HttpOnly`, Sesi Stateful DB `sesi_pengguna`, RBAC berbasis DB (`roles`, `permissions`, `role_permissions`), dan User Management `/api/v1/users*` | Selesai (`development-walkthrough.md` Bagian 5–8) |
 | **`AUTH-05` & `AUTH-06`** | Integrasi Frontend Next.js (Direct + BFF proxy + `authGuard` permission-based) dan validasi keamanan komprehensif | **PASS WITH FINDINGS** ([auth06-integration-security-report.md](./reports/auth06-integration-security-report.md)) |
 | **`AUTH-07` (`AUTH07-01` – `AUTH07-05`)** | Rotasi Refresh Token, *Silent Refresh* Single-Flight, Rate Limiting 3 Dimensi + Redis *Fail-Closed* `503`, CSRF `/api/dashboard/*`, Pensiun `/api/auth/me`, Validasi Konfigurasi Produksi | **PASS / VERIFIED** — **56/56** backend pytest + live Redis, `alembic check` bersih, **17/17** frontend tests, `next build`, Live Edge E2E lulus |
+| **Stage D (Staging & E2E Lintas Proses)** | Isolasi `ENV_FILE`, validasi startup `APP_ENV=staging`, MySQL `:3307` & Redis `:6380` terpisah, health check DB/Redis/ML, Same-Origin BFF `.next-staging` (`:3001` -> `:8001`), Backup/Restore, E2E + Keamanan + Simulasi Kegagalan | **PASS (Staging Lokal); BLOCKED (HTTPS/Domain Publik)** — Dokumentasi Stage D dihimpun pada repo frontend (`sistem-pengaduan-aspirasi-mahasiswa/docs/reports/stage-d-completion-report.md` & `docs/deployment/staging-*.md`) |
 
 ---
 

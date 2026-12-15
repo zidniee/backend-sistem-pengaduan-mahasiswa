@@ -9,6 +9,7 @@ from sqlalchemy import text
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.core.rate_limiter import RedisRateLimitStore, default_rate_limiter
 import app.models.session as db_session
 
 logger = get_logger(__name__)
@@ -52,19 +53,48 @@ async def check_database_health() -> tuple[bool, Dict[str, Any]]:
         }
 
 
+async def check_redis_health() -> tuple[bool, Dict[str, Any]]:
+    """Verify Redis rate-limit store connectivity when REDIS_URL is configured."""
+    store = default_rate_limiter.store
+    if isinstance(store, RedisRateLimitStore):
+        redis_ok, info = await store.ping()
+        if not redis_ok and store._is_fail_open_active():
+            return True, {**info, "fail_open": True}
+        return redis_ok, info
+    return True, {"status": "disabled", "backend": "in_memory"}
+
+
+def check_ml_health() -> Dict[str, Any]:
+    """Return non-fatal ML pipeline readiness summary without exposing filesystem paths."""
+    # Lazy import avoids circular initialization between app.core and app.modules.classification.ml
+    from app.modules.classification import default_model_registry
+
+    snapshot = default_model_registry.status_snapshot()
+    return {
+        "status": "ready" if snapshot.get("state") == "ready" else "degraded",
+        "state": snapshot.get("state"),
+        "model_version": snapshot.get("model_version"),
+    }
+
+
 async def health_check_handler() -> JSONResponse:
-    """Shared health-check endpoint inspecting application and database readiness."""
+    """Shared health-check endpoint inspecting database, Redis, and ML readiness."""
     db_ok, db_check = await check_database_health()
+    redis_ok, redis_check = await check_redis_health()
+    ml_check = check_ml_health()
+    is_healthy = db_ok and (redis_ok or not settings.RATE_LIMIT_ENABLED)
     payload = {
-        "status": "healthy" if db_ok else "unhealthy",
+        "status": "healthy" if is_healthy else "unhealthy",
         "service": settings.PROJECT_NAME,
         "environment": settings.APP_ENV,
         "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "checks": {
             "database": db_check,
+            "redis": redis_check,
+            "ml_model": ml_check,
         },
     }
-    http_status = status.HTTP_200_OK if db_ok else status.HTTP_503_SERVICE_UNAVAILABLE
+    http_status = status.HTTP_200_OK if is_healthy else status.HTTP_503_SERVICE_UNAVAILABLE
     return JSONResponse(status_code=http_status, content=payload)
 
 

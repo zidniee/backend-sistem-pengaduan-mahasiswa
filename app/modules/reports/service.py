@@ -62,9 +62,8 @@ from app.modules.workflow.transitions import ACTIVE_CASE_STATUSES
 logger = get_logger(__name__)
 
 _CONSISTENCY_NOTE = (
-    "KPI, grafik, dan data tabel dihasilkan oleh AnalyticsCore dalam satu konteks UTC "
-    "yang sama. Jika ada perubahan data di antara waktu preview dan permintaan ekspor berikutnya, "
-    "dokumen ekspor mencerminkan kondisi data terkini saat generated_at ekspor."
+    "Ringkasan KPI, grafik, dan tabel detail disusun dari sumber data yang sama. "
+    "Jika terdapat perubahan data antara pratinjau dan permintaan ekspor, dokumen ekspor memuat kondisi data terbaru saat dibuat."
 )
 
 _MEDIA_TYPES: Dict[FormatEkspor, str] = {
@@ -213,10 +212,10 @@ class ReportsService:
                 prev_end = datetime(prev_year, 12, 31, 23, 59, 59, 999999, tzinfo=timezone.utc)
                 return (
                     period_key,
-                    f"Tahun {period_key} (UTC)",
+                    f"Tahun {period_key}",
                     p_start,
                     p_end,
-                    f"Tahun {prev_year} (UTC)",
+                    f"Tahun {prev_year}",
                     prev_start,
                     prev_end,
                     p_start.date(),
@@ -229,10 +228,10 @@ class ReportsService:
             prev_end = datetime(py, pm, p_last, 23, 59, 59, 999999, tzinfo=timezone.utc)
             return (
                 period_key,
-                f"Bulan {period_key} (UTC)",
+                f"Bulan {period_key}",
                 p_start,
                 p_end,
-                f"Bulan {py:04d}-{pm:02d} (UTC)",
+                f"Bulan {py:04d}-{pm:02d}",
                 prev_start,
                 prev_end,
                 p_start.date(),
@@ -243,7 +242,7 @@ class ReportsService:
         today = now_utc.date()
         if preset_periode == ReportPeriodPreset.ALL:
             if not has_custom_dates:
-                return "all", "Seluruh Periode (UTC)", None, None, None, None, None, None, None
+                return "all", "Seluruh Periode", None, None, None, None, None, None, None
             start_utc = (
                 datetime.combine(date_from, time.min, tzinfo=timezone.utc)
                 if date_from is not None
@@ -261,8 +260,8 @@ class ReportsService:
                 prev_start_date = prev_end_date - timedelta(days=days_span - 1)
                 prev_start = datetime.combine(prev_start_date, time.min, tzinfo=timezone.utc)
                 prev_end = datetime.combine(prev_end_date, time.max, tzinfo=timezone.utc)
-                prev_label = f"{prev_start_date.isoformat()} s.d. {prev_end_date.isoformat()} (UTC)"
-            label = f"{date_from.isoformat() if date_from else '...'} s.d. {date_to.isoformat() if date_to else '...'} (UTC)"
+                prev_label = f"{prev_start_date.isoformat()} s.d. {prev_end_date.isoformat()}"
+            label = f"{date_from.isoformat() if date_from else '...'} s.d. {date_to.isoformat() if date_to else '...'}"
             return "custom", label, start_utc, end_utc, prev_label, prev_start, prev_end, date_from, date_to
 
         if preset_periode == ReportPeriodPreset.CUSTOM:
@@ -276,10 +275,10 @@ class ReportsService:
             prev_end = datetime.combine(prev_end_date, time.max, tzinfo=timezone.utc)
             return (
                 "custom",
-                f"{date_from.isoformat()} s.d. {date_to.isoformat()} (UTC)",
+                f"{date_from.isoformat()} s.d. {date_to.isoformat()}",
                 start_utc,
                 end_utc,
-                f"{prev_start_date.isoformat()} s.d. {prev_end_date.isoformat()} (UTC)",
+                f"{prev_start_date.isoformat()} s.d. {prev_end_date.isoformat()}",
                 prev_start,
                 prev_end,
                 date_from,
@@ -302,10 +301,10 @@ class ReportsService:
             prev_end = datetime.combine(prev_end_date, time.max, tzinfo=timezone.utc)
             return (
                 preset_periode.value,
-                f"{n_days} Hari Terakhir ({start_date.isoformat()} s.d. {today.isoformat()} UTC)",
+                f"{n_days} Hari Terakhir ({start_date.isoformat()} s.d. {today.isoformat()})",
                 start_utc,
                 end_utc,
-                f"{n_days} Hari Sebelumnya ({prev_start_date.isoformat()} s.d. {prev_end_date.isoformat()} UTC)",
+                f"{n_days} Hari Sebelumnya ({prev_start_date.isoformat()} s.d. {prev_end_date.isoformat()})",
                 prev_start,
                 prev_end,
                 start_date,
@@ -321,10 +320,10 @@ class ReportsService:
             prev_end = datetime(py, pm, p_last, 23, 59, 59, 999999, tzinfo=timezone.utc)
             return (
                 "this_month",
-                f"Bulan Ini ({today.year:04d}-{today.month:02d} UTC)",
+                f"Bulan Ini ({today.year:04d}-{today.month:02d})",
                 start_utc,
                 now_utc,
-                f"Bulan Sebelumnya ({py:04d}-{pm:02d} UTC)",
+                f"Bulan Sebelumnya ({py:04d}-{pm:02d})",
                 prev_start,
                 prev_end,
                 start_date,
@@ -339,10 +338,10 @@ class ReportsService:
         prev_end = datetime(prev_year, 12, 31, 23, 59, 59, 999999, tzinfo=timezone.utc)
         return (
             "this_year",
-            f"Tahun Ini ({today.year:04d} UTC)",
+            f"Tahun Ini ({today.year:04d})",
             start_utc,
             now_utc,
-            f"Tahun Sebelumnya ({prev_year:04d} UTC)",
+            f"Tahun Sebelumnya ({prev_year:04d})",
             prev_start,
             prev_end,
             start_date,
