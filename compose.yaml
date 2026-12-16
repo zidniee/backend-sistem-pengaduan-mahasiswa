@@ -4,6 +4,7 @@ services:
     container_name: dpm-ums-backend-mysql
     profiles:
       - local-deps
+      - local-mysql
     restart: unless-stopped
     env_file:
       - ${DOCKER_ENV_FILE:-.env.docker}
@@ -30,13 +31,19 @@ services:
     container_name: dpm-ums-backend-redis
     profiles:
       - local-deps
+      - local-redis
     restart: unless-stopped
     env_file:
       - ${DOCKER_ENV_FILE:-.env.docker}
     command:
       - sh
       - -c
-      - exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"
+      - |
+        if [ -n "$$REDIS_PASSWORD" ]; then
+          exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"
+        else
+          exec redis-server --appendonly yes
+        fi
     ports:
       - "${DOCKER_REDIS_PORT:-6380}:6379"
     volumes:
@@ -45,7 +52,7 @@ services:
       test:
         [
           "CMD-SHELL",
-          "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG",
+          "if [ -n \"$$REDIS_PASSWORD\" ]; then REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping; else redis-cli ping; fi | grep -q PONG",
         ]
       interval: 5s
       timeout: 3s
