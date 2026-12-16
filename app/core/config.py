@@ -312,7 +312,9 @@ def get_settings() -> Settings:
 settings: Settings = get_settings()
 
 
-_MYSQL_SSL_QUERY_KEYS = frozenset({"ssl", "ssl_mode", "ssl-mode", "ssl_ca"})
+_MYSQL_SSL_QUERY_KEYS = frozenset(
+    {"ssl", "ssl_mode", "ssl-mode", "ssl_ca", "ssl_verify_cert", "ssl_verify_identity"}
+)
 
 
 def prepare_async_mysql_engine_target(
@@ -321,12 +323,15 @@ def prepare_async_mysql_engine_target(
     ssl_mode: Optional[str] = None,
     ssl_ca: Optional[str] = None,
 ) -> Tuple[str, Dict[str, Any]]:
-    """Strip unsupported asyncmy SSL query params and build an explicit SSLContext when TLS is enabled."""
-    cleaned_url = (raw_url or "").strip()
+    """Normalize asyncmy driver, strip unsupported SSL query params, and build an SSLContext when TLS is enabled."""
+    cleaned_url = (raw_url or "").strip().strip("'\"")
     if not cleaned_url:
         return "", {}
 
     parts = urlsplit(cleaned_url)
+    scheme = parts.scheme.lower()
+    if scheme in {"mysql", "mysql+pymysql"}:
+        scheme = "mysql+asyncmy"
     query_ssl_mode = ""
     query_ssl_flag = ""
     query_ssl_ca = ""
@@ -344,8 +349,11 @@ def prepare_async_mysql_engine_target(
             continue
         kept_params.append((key, val))
 
+    if not any(k.lower() == "charset" for k, _ in kept_params):
+        kept_params.append(("charset", "utf8mb4"))
+
     normalized_url = urlunsplit(
-        (parts.scheme, parts.netloc, parts.path, urlencode(kept_params), parts.fragment)
+        (scheme, parts.netloc, parts.path, urlencode(kept_params), parts.fragment)
     )
 
     explicit_mode = (ssl_mode or "").strip().lower()
@@ -361,7 +369,13 @@ def prepare_async_mysql_engine_target(
     if not effective_mode or effective_mode in {"disabled", "disable", "false", "0", "off", "none"}:
         return normalized_url, {}
 
-    effective_ca = (ssl_ca or "").strip() or query_ssl_ca or certifi.where()
+    explicit_ca = (ssl_ca or "").strip()
+    if explicit_ca:
+        effective_ca = explicit_ca
+    elif query_ssl_ca and Path(query_ssl_ca).is_file():
+        effective_ca = query_ssl_ca
+    else:
+        effective_ca = certifi.where()
 
     if effective_mode in {"required", "require"}:
         ctx = ssl.create_default_context()

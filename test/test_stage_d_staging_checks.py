@@ -236,3 +236,9 @@ def test_prepare_async_mysql_engine_target_handles_tls_and_tidb_serverless() -> 
         ssl_mode="disabled",
     )
     assert disabled_args == {}
+
+    pymysql_url, pymysql_args = prepare_async_mysql_engine_target(
+        " mysql+pymysql://user:pw@gateway01.ap-southeast-1.prod.aws.tidbcloud.com:4000/dpm?ssl_ca=/etc/ssl/cert.pem "
+    )
+    assert pymysql_url == "mysql+asyncmy://user:pw@gateway01.ap-southeast-1.prod.aws.tidbcloud.com:4000/dpm?charset=utf8mb4"
+    assert isinstance(pymysql_args.get("ssl"), ssl.SSLContext)

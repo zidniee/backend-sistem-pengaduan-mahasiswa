@@ -33,21 +33,17 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # Set database URL dynamically from environment or settings
-database_url = os.getenv("DATABASE_URL")
+database_url = (os.getenv("DATABASE_URL") or "").strip().strip("'\"")
 if not database_url:
-    try:
-        from app.core.config import settings
-        database_url = settings.DATABASE_URL
-    except Exception:
-        database_url = None
+    from app.core.config import settings
+
+    database_url = settings.DATABASE_URL
 
 if database_url:
-    # Ensure URL uses asyncmy driver for async engine
-    if database_url.startswith("mysql://"):
-        database_url = database_url.replace("mysql://", "mysql+asyncmy://", 1)
-    elif database_url.startswith("mysql+pymysql://"):
-        database_url = database_url.replace("mysql+pymysql://", "mysql+asyncmy://", 1)
-    config.set_main_option("sqlalchemy.url", database_url)
+    from app.core.config import Settings
+
+    database_url = Settings._normalize_async_mysql_url(database_url)
+    config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
 
 # Model's MetaData object for 'autogenerate' support
 target_metadata = None
