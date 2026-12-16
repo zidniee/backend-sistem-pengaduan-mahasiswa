@@ -13,6 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger, setup_logging
 from app.core.security import _contains_template_placeholder, hash_password
+from app.models.registry import register_all_models
+
+register_all_models()
+
 import app.models.session as db_session
 from app.models.seed import (
     CategorySeedSpec,
@@ -201,6 +205,7 @@ async def run_production_bootstrap(
     read_admin_from_env: bool = True,
 ) -> ProductionBootstrapResult:
     """Run idempotent production reference-data and optional initial admin bootstrap in one ACID transaction."""
+    register_all_models()
     resolved_admin = (
         admin_spec
         if admin_spec is not None

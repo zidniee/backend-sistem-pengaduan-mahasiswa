@@ -127,3 +127,27 @@ def test_production_bootstrap_rejects_weak_or_incomplete_admin_credentials(
         monkeypatch.setenv(bad_key, bad_val)
         with pytest.raises(ProductionBootstrapError):
             build_bootstrap_admin_spec_from_env()
+
+
+def test_production_bootstrap_standalone_import_registers_all_mappers() -> None:
+    """Running bootstrap_prod in a fresh Python process configures all SQLAlchemy mappers cleanly."""
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from sqlalchemy.orm import configure_mappers; "
+                "import app.models.bootstrap_prod; "
+                "configure_mappers(); "
+                "print('MAPPERS_OK')"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "MAPPERS_OK" in proc.stdout

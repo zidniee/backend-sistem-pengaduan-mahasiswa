@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 from app.core.config import settings
 from app.core.logging import get_logger, setup_logging
 from app.core.security import hash_password
+from app.models.registry import register_all_models
 import app.models.session as db_session
 from app.modules.aspirations.models import Kategori
 from app.modules.classification.ml.constants import (
@@ -483,6 +484,7 @@ async def run_initial_seed(
     categories: Sequence[CategorySeedSpec] = DEFAULT_CATEGORIES,
 ) -> SeedResult:
     """Run environment-guarded, idempotent initial data seeding in an ACID transaction."""
+    register_all_models()
     env_name = ensure_seed_allowed()
     user_specs = build_test_user_specs()
 
