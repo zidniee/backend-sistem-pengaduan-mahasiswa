@@ -272,8 +272,13 @@ class Settings(BaseSettings):
     MAIL_PASSWORD: Optional[str] = None
     MAIL_FROM: str = "noreply@ums.ac.id"
 
-    # Logging
+    # Logging & Scheduled Maintenance Mode
     LOG_LEVEL: str = "INFO"
+    MAINTENANCE_MODE: bool = False
+    MAINTENANCE_MESSAGE: str = (
+        "Layanan sedang dalam pemeliharaan berkala. Silakan coba kembali beberapa saat lagi."
+    )
+    MAINTENANCE_RETRY_AFTER_SECONDS: int = 300
 
     # Development / Testing Initial Seed Accounts (never active in production)
     SEED_COORDINATOR_NAME: str = "Muhammad Rafli Pratama"

@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import ipaddress
+import re
 import secrets
 from urllib.parse import urlparse
 import uuid
@@ -178,11 +179,24 @@ def _validate_production_cors_origins(origins: List[str]) -> Optional[str]:
     return None
 
 
+_TEMPLATE_PLACEHOLDER_PATTERN = re.compile(
+    r"(?:<(?:change_me|external)[a-z0-9_]*>|external_db_host|external_redis_host|change_me_[a-z0-9_]+)",
+    re.IGNORECASE,
+)
+
+
+def _contains_template_placeholder(value: Optional[str]) -> bool:
+    if not isinstance(value, str):
+        return False
+    return bool(_TEMPLATE_PLACEHOLDER_PATTERN.search(value))
+
+
 def _is_weak_or_placeholder_secret(value: Optional[str]) -> bool:
     cleaned = (value or "").strip()
     return (
         not cleaned
         or cleaned.lower() in _PLACEHOLDER_SECRETS
+        or _contains_template_placeholder(cleaned)
         or len(cleaned) < _MIN_SECRET_KEY_LENGTH
     )
 
@@ -191,7 +205,11 @@ def _validate_production_database_config() -> Optional[str]:
     db_url = (settings.DATABASE_URL or "").strip()
     if not db_url:
         return "DATABASE_URL wajib dikonfigurasi pada mode production."
+    if _contains_template_placeholder(db_url):
+        return "DATABASE_URL masih berisi placeholder template yang belum diganti pada mode production."
     parsed = urlparse(db_url)
+    if not parsed.hostname:
+        return "DATABASE_URL wajib mencantumkan hostname database yang valid pada mode production."
     db_name = (parsed.path or "").lstrip("/").strip().lower()
     if not db_name:
         return "Nama database pada DATABASE_URL wajib diisi pada mode production."
@@ -295,7 +313,11 @@ def validate_security_config() -> None:
         errors.append(f"CAPTCHA_ENABLED wajib bernilai True pada mode {mode_label}.")
     else:
         captcha_secret = (settings.CAPTCHA_SECRET_KEY or "").strip()
-        if not captcha_secret or captcha_secret.lower() in _PLACEHOLDER_SECRETS:
+        if (
+            not captcha_secret
+            or captcha_secret.lower() in _PLACEHOLDER_SECRETS
+            or _contains_template_placeholder(captcha_secret)
+        ):
             errors.append(
                 f"CAPTCHA_SECRET_KEY wajib dikonfigurasi pada mode {mode_label}."
             )
@@ -316,11 +338,16 @@ def validate_security_config() -> None:
                 f"REDIS_URL wajib dikonfigurasi pada mode {mode_label} ketika RATE_LIMIT_ENABLED aktif."
             )
     else:
-        parsed_redis = urlparse(redis_url)
-        if parsed_redis.scheme.lower() not in {"redis", "rediss", "unix"} or (
-            parsed_redis.scheme.lower() != "unix" and not parsed_redis.hostname
-        ):
-            errors.append("REDIS_URL harus menggunakan skema redis://, rediss://, atau unix:// yang valid.")
+        if _contains_template_placeholder(redis_url):
+            errors.append(
+                f"REDIS_URL masih berisi placeholder template yang belum diganti pada mode {mode_label}."
+            )
+        else:
+            parsed_redis = urlparse(redis_url)
+            if parsed_redis.scheme.lower() not in {"redis", "rediss", "unix"} or (
+                parsed_redis.scheme.lower() != "unix" and not parsed_redis.hostname
+            ):
+                errors.append("REDIS_URL harus menggunakan skema redis://, rediss://, atau unix:// yang valid.")
 
     if errors:
         raise RuntimeError(f"Konfigurasi keamanan {mode_label} tidak valid: " + "; ".join(errors))

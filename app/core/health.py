@@ -85,6 +85,7 @@ async def health_check_handler() -> JSONResponse:
     is_healthy = db_ok and (redis_ok or not settings.RATE_LIMIT_ENABLED)
     payload = {
         "status": "healthy" if is_healthy else "unhealthy",
+        "maintenance_mode": bool(settings.MAINTENANCE_MODE),
         "service": settings.PROJECT_NAME,
         "environment": settings.APP_ENV,
         "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),

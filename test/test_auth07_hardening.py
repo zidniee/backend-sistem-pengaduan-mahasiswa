@@ -494,17 +494,22 @@ def test_production_startup_security_validation_fail_fast(
     bad_cases = [
         ("SECRET_KEY", "short-key"),
         ("SECRET_KEY", "super-secret-key-change-in-production"),
+        ("SECRET_KEY", "<CHANGE_ME_MIN_32_RANDOM_CHARS_JWT>"),
         ("ACCESS_CODE_HASH_SECRET", None),
         ("ACCESS_CODE_HASH_SECRET", "short-hmac"),
+        ("ACCESS_CODE_HASH_SECRET", "<CHANGE_ME_MIN_32_RANDOM_CHARS_ACCESS_HMAC>"),
         ("ACCESS_CODE_HASH_SECRET", baseline["SECRET_KEY"]),
         ("IP_HASH_SECRET", None),
         ("IP_HASH_SECRET", "changeme"),
+        ("IP_HASH_SECRET", "<CHANGE_ME_MIN_32_RANDOM_CHARS_IP_HMAC>"),
         ("IP_HASH_SECRET", baseline["SECRET_KEY"]),
         ("CAPTCHA_ENABLED", False),
         ("CAPTCHA_SECRET_KEY", None),
         ("CAPTCHA_SECRET_KEY", ""),
+        ("CAPTCHA_SECRET_KEY", "<CHANGE_ME_TURNSTILE_SECRET_KEY>"),
         ("CAPTCHA_SECRET_KEY", "1x0000000000000000000000000000000AA"),
         ("DATABASE_URL", "mysql+asyncmy://root@localhost:3306/db_pengaduan_aspirasi_test?charset=utf8mb4"),
+        ("DATABASE_URL", "mysql+asyncmy://user:pass@<EXTERNAL_DB_HOST>:3306/db_prod?charset=utf8mb4"),
         ("DEBUG", True),
         ("COOKIE_SECURE", False),
         ("COOKIE_DOMAIN", "https://dpm.ums.ac.id"),
@@ -519,6 +524,7 @@ def test_production_startup_security_validation_fail_fast(
         ("RATE_LIMIT_FAIL_OPEN", True),
         ("REDIS_URL", None),
         ("REDIS_URL", "http://bad-scheme:6379"),
+        ("REDIS_URL", "redis://:<CHANGE_ME_REDIS_PASSWORD>@<EXTERNAL_REDIS_HOST>:6379/0"),
     ]
     for field_name, bad_val in bad_cases:
         _apply_baseline()

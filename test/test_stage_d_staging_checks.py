@@ -137,3 +137,60 @@ def test_health_endpoint_reports_redis_ping_and_fail_closed_503(
     finally:
         default_rate_limiter.configure_store(InMemorySlidingWindowStore())
         default_rate_limiter.configure_store(build_rate_limit_store())
+
+
+@pytest.mark.unit
+def test_maintenance_mode_blocks_operational_endpoints_and_keeps_health_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _ok_db() -> tuple[bool, dict]:
+        return True, {"status": "up", "latency_ms": 1.0, "timezone": "+00:00"}
+
+    monkeypatch.setattr(health_mod, "check_database_health", _ok_db)
+    monkeypatch.setattr(default_rate_limiter, "configure_from_settings", lambda: None)
+    monkeypatch.setattr(settings, "MAINTENANCE_MODE", True)
+    monkeypatch.setattr(
+        settings,
+        "MAINTENANCE_MESSAGE",
+        "Portal sedang pemeliharaan terjadwal hingga pukul 23.00 WIB.",
+    )
+    monkeypatch.setattr(settings, "MAINTENANCE_RETRY_AFTER_SECONDS", 180)
+
+    app = create_app()
+    fake_up = _PingFakeRedis(ping_ok=True)
+    default_rate_limiter.configure_store(
+        RedisRateLimitStore(
+            redis_url="redis://127.0.0.1:6380/0",
+            client_factory=lambda _u: fake_up,
+        )
+    )
+    try:
+        with TestClient(app) as client:
+            for health_path in ("/health", "/api/v1/health"):
+                r_health = client.get(health_path)
+                assert r_health.status_code == 200
+                body_h = r_health.json()
+                assert body_h["status"] == "healthy"
+                assert body_h["maintenance_mode"] is True
+
+            for blocked_call in (
+                lambda: client.get("/api/v1/meta/categories"),
+                lambda: client.post(
+                    "/api/v1/auth/login",
+                    json={"identifier": "ketua@dpm.ums.ac.id", "password": "Password123!"},
+                ),
+            ):
+                resp = blocked_call()
+                assert resp.status_code == 503
+                assert resp.headers.get("Retry-After") == "180"
+                assert resp.headers.get("Cache-Control") == "no-store"
+                assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+                payload = resp.json()
+                assert payload == {
+                    "error": "Portal sedang pemeliharaan terjadwal hingga pukul 23.00 WIB.",
+                    "code": "MAINTENANCE_MODE",
+                    "details": None,
+                }
+    finally:
+        default_rate_limiter.configure_store(InMemorySlidingWindowStore())
+        default_rate_limiter.configure_store(build_rate_limit_store())

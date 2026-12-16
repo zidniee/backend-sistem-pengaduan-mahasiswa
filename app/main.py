@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
 from app.core.health import root_health_router, v1_health_router
 from app.core.logging import get_logger, request_id_ctx, setup_logging, user_id_ctx
+from app.core.maintenance import MaintenanceModeMiddleware
 from app.core.rate_limiter import (
     RateLimitMiddleware,
     default_rate_limiter,
@@ -169,6 +170,7 @@ def create_app() -> FastAPI:
 
     # Registered innermost-to-outermost: CORS executes first on incoming requests
     application.add_middleware(RateLimitMiddleware)
+    application.add_middleware(MaintenanceModeMiddleware)
     application.add_middleware(SecurityHeadersMiddleware)
     application.add_middleware(RequestContextLoggingMiddleware)
     application.add_middleware(
