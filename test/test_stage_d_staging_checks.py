@@ -194,3 +194,45 @@ def test_maintenance_mode_blocks_operational_endpoints_and_keeps_health_open(
     finally:
         default_rate_limiter.configure_store(InMemorySlidingWindowStore())
         default_rate_limiter.configure_store(build_rate_limit_store())
+
+
+def test_prepare_async_mysql_engine_target_handles_tls_and_tidb_serverless() -> None:
+    """Verify asyncmy SSL context building for TiDB Cloud, explicit DB_SSL_MODE, and query-param stripping."""
+    import ssl
+    from app.core.config import prepare_async_mysql_engine_target
+
+    plain_url, plain_args = prepare_async_mysql_engine_target(
+        "mysql+asyncmy://root:pw@localhost:3306/db_test?charset=utf8mb4"
+    )
+    assert plain_url == "mysql+asyncmy://root:pw@localhost:3306/db_test?charset=utf8mb4"
+    assert plain_args == {}
+
+    tidb_url, tidb_args = prepare_async_mysql_engine_target(
+        "mysql+asyncmy://user:pw@gateway01.ap-southeast-1.prod.aws.tidbcloud.com:4000/dpm?charset=utf8mb4"
+    )
+    assert "tidbcloud.com:4000/dpm" in tidb_url
+    assert isinstance(tidb_args.get("ssl"), ssl.SSLContext)
+    assert tidb_args["ssl"].verify_mode == ssl.CERT_REQUIRED
+    assert tidb_args["ssl"].check_hostname is True
+
+    stripped_url, query_args = prepare_async_mysql_engine_target(
+        "mysql+asyncmy://user:pw@db.example.com:3306/dpm?charset=utf8mb4&ssl=true"
+    )
+    assert "ssl=" not in stripped_url
+    assert "charset=utf8mb4" in stripped_url
+    assert isinstance(query_args.get("ssl"), ssl.SSLContext)
+
+    req_url, req_args = prepare_async_mysql_engine_target(
+        "mysql+asyncmy://user:pw@db.example.com:3306/dpm?charset=utf8mb4",
+        ssl_mode="required",
+    )
+    assert req_url.endswith("/dpm?charset=utf8mb4")
+    assert isinstance(req_args.get("ssl"), ssl.SSLContext)
+    assert req_args["ssl"].verify_mode == ssl.CERT_NONE
+    assert req_args["ssl"].check_hostname is False
+
+    _, disabled_args = prepare_async_mysql_engine_target(
+        "mysql+asyncmy://user:pw@gateway01.ap-southeast-1.prod.aws.tidbcloud.com:4000/dpm?charset=utf8mb4",
+        ssl_mode="disabled",
+    )
+    assert disabled_args == {}

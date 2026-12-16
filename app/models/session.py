@@ -5,12 +5,19 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from app.core.config import settings
+from app.core.config import prepare_async_mysql_engine_target, settings
 from app.models.base import register_mysql_utc_listener
+
+_engine_url, _engine_connect_args = prepare_async_mysql_engine_target(
+    settings.DATABASE_URL,
+    ssl_mode=settings.DB_SSL_MODE,
+    ssl_ca=settings.DB_SSL_CA,
+)
 
 # Create asynchronous database engine for MySQL using asyncmy driver
 engine: AsyncEngine = create_async_engine(
-    settings.DATABASE_URL,
+    _engine_url,
+    connect_args=_engine_connect_args,
     pool_size=20,
     max_overflow=30,
     pool_pre_ping=True,

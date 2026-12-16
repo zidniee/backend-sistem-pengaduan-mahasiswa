@@ -95,12 +95,22 @@ def do_run_migrations(connection: Connection) -> None:
 
 async def run_async_migrations() -> None:
     """Run migrations in 'online' mode with async engine."""
+    from app.core.config import prepare_async_mysql_engine_target, settings
     from app.models.base import register_mysql_utc_listener
 
+    section = dict(config.get_section(config.config_ini_section, {}))
+    clean_url, connect_args = prepare_async_mysql_engine_target(
+        section.get("sqlalchemy.url") or settings.DATABASE_URL,
+        ssl_mode=os.getenv("DB_SSL_MODE") or settings.DB_SSL_MODE,
+        ssl_ca=os.getenv("DB_SSL_CA") or settings.DB_SSL_CA,
+    )
+    section["sqlalchemy.url"] = clean_url
+
     connectable = async_engine_from_config(
-        config.get_section(config.config_ini_section, {}),
+        section,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=connect_args,
     )
     register_mysql_utc_listener(connectable.sync_engine)
 

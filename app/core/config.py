@@ -1,8 +1,11 @@
 from functools import lru_cache
 import os
 from pathlib import Path
-from typing import List, Literal, Optional, Union
+import ssl
+from typing import Any, Dict, List, Literal, Optional, Tuple, Union
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+import certifi
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -55,6 +58,8 @@ class Settings(BaseSettings):
     DATABASE_URL: Optional[str] = None
     TEST_DATABASE_URL: Optional[str] = None
     DATABASE_ECHO: bool = False
+    DB_SSL_MODE: Optional[str] = None
+    DB_SSL_CA: Optional[str] = None
 
     @staticmethod
     def _ensure_charset(url: str) -> str:
@@ -305,3 +310,75 @@ def get_settings() -> Settings:
 
 # Global settings instance for convenient direct import
 settings: Settings = get_settings()
+
+
+_MYSQL_SSL_QUERY_KEYS = frozenset({"ssl", "ssl_mode", "ssl-mode", "ssl_ca"})
+
+
+def prepare_async_mysql_engine_target(
+    raw_url: Optional[str],
+    *,
+    ssl_mode: Optional[str] = None,
+    ssl_ca: Optional[str] = None,
+) -> Tuple[str, Dict[str, Any]]:
+    """Strip unsupported asyncmy SSL query params and build an explicit SSLContext when TLS is enabled."""
+    cleaned_url = (raw_url or "").strip()
+    if not cleaned_url:
+        return "", {}
+
+    parts = urlsplit(cleaned_url)
+    query_ssl_mode = ""
+    query_ssl_flag = ""
+    query_ssl_ca = ""
+    kept_params: list[tuple[str, str]] = []
+
+    for key, val in parse_qsl(parts.query, keep_blank_values=True):
+        lowered = key.strip().lower()
+        if lowered in _MYSQL_SSL_QUERY_KEYS:
+            if lowered in {"ssl_mode", "ssl-mode"} and val.strip():
+                query_ssl_mode = val.strip().lower()
+            elif lowered == "ssl" and val.strip():
+                query_ssl_flag = val.strip().lower()
+            elif lowered == "ssl_ca" and val.strip():
+                query_ssl_ca = val.strip()
+            continue
+        kept_params.append((key, val))
+
+    normalized_url = urlunsplit(
+        (parts.scheme, parts.netloc, parts.path, urlencode(kept_params), parts.fragment)
+    )
+
+    explicit_mode = (ssl_mode or "").strip().lower()
+    effective_mode = explicit_mode or query_ssl_mode
+    if not effective_mode:
+        if query_ssl_flag in {"1", "true", "yes", "on", "required", "require"}:
+            effective_mode = "verify_identity"
+        elif query_ssl_flag in {"0", "false", "no", "off", "disabled", "disable"}:
+            effective_mode = "disabled"
+        elif (parts.hostname or "").lower().endswith(".tidbcloud.com"):
+            effective_mode = "verify_identity"
+
+    if not effective_mode or effective_mode in {"disabled", "disable", "false", "0", "off", "none"}:
+        return normalized_url, {}
+
+    effective_ca = (ssl_ca or "").strip() or query_ssl_ca or certifi.where()
+
+    if effective_mode in {"required", "require"}:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return normalized_url, {"ssl": ctx}
+
+    if effective_mode == "verify_ca":
+        ctx = ssl.create_default_context(cafile=effective_ca)
+        ctx.check_hostname = False
+        return normalized_url, {"ssl": ctx}
+
+    if effective_mode in {"verify_identity", "true", "1", "yes", "on"}:
+        ctx = ssl.create_default_context(cafile=effective_ca)
+        return normalized_url, {"ssl": ctx}
+
+    raise ValueError(
+        f"DB_SSL_MODE tidak dikenali: {effective_mode!r}. "
+        "Gunakan salah satu dari: disabled, required, verify_ca, verify_identity."
+    )
