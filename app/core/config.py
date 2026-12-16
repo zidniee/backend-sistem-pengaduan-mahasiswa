@@ -369,9 +369,16 @@ def prepare_async_mysql_engine_target(
     if not effective_mode or effective_mode in {"disabled", "disable", "false", "0", "off", "none"}:
         return normalized_url, {}
 
-    explicit_ca = (ssl_ca or "").strip()
+    explicit_ca = (ssl_ca or "").strip().strip("'\"")
+    effective_cadata: Optional[str] = None
     if explicit_ca:
-        effective_ca = explicit_ca
+        if "-----BEGIN " in explicit_ca:
+            effective_cadata = explicit_ca.replace("\\n", "\n")
+            effective_ca = None
+        elif Path(explicit_ca).is_file():
+            effective_ca = explicit_ca
+        else:
+            effective_ca = certifi.where()
     elif query_ssl_ca and Path(query_ssl_ca).is_file():
         effective_ca = query_ssl_ca
     else:
@@ -384,12 +391,12 @@ def prepare_async_mysql_engine_target(
         return normalized_url, {"ssl": ctx}
 
     if effective_mode == "verify_ca":
-        ctx = ssl.create_default_context(cafile=effective_ca)
+        ctx = ssl.create_default_context(cafile=effective_ca, cadata=effective_cadata)
         ctx.check_hostname = False
         return normalized_url, {"ssl": ctx}
 
     if effective_mode in {"verify_identity", "true", "1", "yes", "on"}:
-        ctx = ssl.create_default_context(cafile=effective_ca)
+        ctx = ssl.create_default_context(cafile=effective_ca, cadata=effective_cadata)
         return normalized_url, {"ssl": ctx}
 
     raise ValueError(

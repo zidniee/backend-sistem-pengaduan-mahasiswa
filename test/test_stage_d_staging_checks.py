@@ -242,3 +242,10 @@ def test_prepare_async_mysql_engine_target_handles_tls_and_tidb_serverless() -> 
     )
     assert pymysql_url == "mysql+asyncmy://user:pw@gateway01.ap-southeast-1.prod.aws.tidbcloud.com:4000/dpm?charset=utf8mb4"
     assert isinstance(pymysql_args.get("ssl"), ssl.SSLContext)
+
+    _, missing_ca_args = prepare_async_mysql_engine_target(
+        "mysql+asyncmy://user:pw@gateway01.ap-southeast-1.prod.aws.tidbcloud.com:4000/dpm?charset=utf8mb4",
+        ssl_mode="verify_identity",
+        ssl_ca="/host/path/does_not_exist.pem",
+    )
+    assert isinstance(missing_ca_args.get("ssl"), ssl.SSLContext)
