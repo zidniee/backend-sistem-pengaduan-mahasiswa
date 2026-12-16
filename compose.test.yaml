@@ -1,0 +1,62 @@
+name: dpm-ums-backend-test
+
+services:
+  mysql_test:
+    image: mysql:8.4
+    restart: "no"
+    env_file:
+      - ${DOCKER_TEST_ENV_FILE:-.env.docker.test}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+00:00
+    tmpfs:
+      - /var/lib/mysql
+    networks:
+      - dpm_test_net
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis_test:
+    image: redis:7-alpine
+    restart: "no"
+    networks:
+      - dpm_test_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  test:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: test
+    image: dpm-ums-backend-test:latest
+    restart: "no"
+    network_mode: "service:redis_test"
+    depends_on:
+      mysql_test:
+        condition: service_healthy
+      redis_test:
+        condition: service_healthy
+    env_file:
+      - ${DOCKER_TEST_ENV_FILE:-.env.docker.test}
+    environment:
+      APP_ENV: "testing"
+      UPLOAD_DIR: "/tmp/dpm_test_uploads"
+    volumes:
+      - ./.git:/app/.git:ro
+    command: ["pytest", "-v", "-o", "cache_dir=/tmp/pytest_cache"]
+
+networks:
+  dpm_test_net:
+    driver: bridge

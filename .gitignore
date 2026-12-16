@@ -38,11 +38,15 @@ venv.bak/
 .env.*.local
 .env.staging
 .env.staging.*
+.env.docker
+.env.docker.test
 *.key
 *.pem
-# Pastikan .env.example dan .env.staging.example tetap terlacak
+# Pastikan .env.example, .env.staging.example, .env.docker.example, dan .env.docker.test.example tetap terlacak
 !.env.example
 !.env.staging.example
+!.env.docker.example
+!.env.docker.test.example
 
 # Database files (local sqlite / backups)
 *.sqlite3

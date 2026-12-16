@@ -1,0 +1,36 @@
+# Version control & local environments
+.git/
+.gitignore
+.venv/
+venv/
+env/
+ENV/
+.env
+.env.*
+
+# Python caches & test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Non-runtime directories & local data
+docs/
+staging/
+uploads/
+logs/
+backups/
+*.log
+*.sql
+*.dump
+*.sqlite3
+*.db
+
+# Editor & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

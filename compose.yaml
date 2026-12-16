@@ -1,0 +1,76 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    image: dpm-ums-backend:latest
+    container_name: dpm-ums-backend-api
+    restart: unless-stopped
+    env_file:
+      - ${DOCKER_ENV_FILE:-.env.docker}
+    environment:
+      APP_HOST: "0.0.0.0"
+      APP_PORT: "8000"
+      UPLOAD_DIR: "/app/uploads"
+    ports:
+      - "${DOCKER_API_PORT:-8000}:8000"
+    volumes:
+      - uploads_data:/app/uploads
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    image: dpm-ums-backend:latest
+    container_name: dpm-ums-backend-migrate
+    profiles:
+      - migrate
+    restart: "no"
+    env_file:
+      - ${DOCKER_ENV_FILE:-.env.docker}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: ["alembic", "upgrade", "head"]
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: dpm-ums-backend-tunnel
+    profiles:
+      - tunnel
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    env_file:
+      - ${DOCKER_ENV_FILE:-.env.docker}
+    command: ["tunnel", "--no-autoupdate", "run"]
+
+  tunnel-quick:
+    image: cloudflare/cloudflared:latest
+    container_name: dpm-ums-backend-tunnel-quick
+    profiles:
+      - tunnel-quick
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    command: ["tunnel", "--no-autoupdate", "--url", "http://api:8000"]
+
+volumes:
+  uploads_data:
