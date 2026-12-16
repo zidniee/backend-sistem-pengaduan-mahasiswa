@@ -122,7 +122,7 @@ services:
     depends_on:
       api:
         condition: service_healthy
-    command: ["tunnel", "--no-autoupdate", "--url", "http://api:8005", "--no-chunked-encoding", "run"]
+    command: ["tunnel", "--no-autoupdate", "--no-chunked-encoding", "--url", "http://api:8005"]
 
 volumes:
   uploads_data:
