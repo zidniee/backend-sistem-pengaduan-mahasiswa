@@ -16,7 +16,7 @@ from app.modules.auth.cookies import (
     set_auth_cookies,
     validate_csrf_for_state_change,
 )
-from app.modules.auth.dependencies import CurrentUser
+from app.modules.auth.dependencies import CurrentUserWithStaffProfile
 from app.modules.auth.schemas import (
     CurrentUserResponse,
     LoginRequest,
@@ -115,7 +115,7 @@ async def refresh_session(
     summary="Ambil identitas pengguna aktif dari HttpOnly Cookie",
 )
 async def get_current_user(
-    current_user: CurrentUser,
+    current_user: CurrentUserWithStaffProfile,
     db: DatabaseSession,
 ) -> CurrentUserResponse:
     """Read verified active DB user from authentication dependency and return profile."""

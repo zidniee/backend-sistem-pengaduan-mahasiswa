@@ -613,13 +613,14 @@ class AdvocacyService:
             lokasi_id=lokasi_id,
             recommendation_status=recommendation_status,
         )
+        charts = await ReportsRepository.get_pemetaan_isu_charts(session, ctx)
         metrics = await ReportsRepository.get_pemetaan_isu_metrics(
             session,
             ctx,
             start_utc=ctx.period_start_utc,
             end_utc=ctx.period_end_utc,
+            precomputed_charts=charts,
         )
-        charts = await ReportsRepository.get_pemetaan_isu_charts(session, ctx)
         rec_by_status = await AdvocacyRepository.get_recommendation_status_counts(session, ctx)
         raw_clusters = await AdvocacyRepository.get_issue_domain_clusters(session, ctx)
 

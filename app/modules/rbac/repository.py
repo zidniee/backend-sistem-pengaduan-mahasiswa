@@ -1,10 +1,7 @@
-from typing import Optional
-
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
-from app.modules.rbac.models import Role
+from app.modules.rbac.models import Permission, Role, RolePermission
 
 
 class RbacRepository:
@@ -15,7 +12,7 @@ class RbacRepository:
         session: AsyncSession,
         role_code: str,
     ) -> tuple[bool, frozenset[str]]:
-        """Load active permissions assigned to an active role from MySQL.
+        """Load active permissions assigned to an active role from MySQL in a single JOIN query.
 
         Returns `(is_known_active_role, permission_codes)`. Unknown or inactive
         roles fail closed with `(False, frozenset())`.
@@ -25,17 +22,23 @@ class RbacRepository:
             return False, frozenset()
 
         stmt = (
-            select(Role)
-            .options(selectinload(Role.permissions))
+            select(
+                Role.is_active.label("role_active"),
+                Permission.kode.label("perm_kode"),
+                Permission.is_active.label("perm_active"),
+            )
+            .select_from(Role)
+            .outerjoin(RolePermission, Role.id == RolePermission.role_id)
+            .outerjoin(Permission, RolePermission.permission_id == Permission.id)
             .where(Role.kode == normalized)
         )
-        role = (await session.execute(stmt)).scalar_one_or_none()
-        if role is None or not role.is_active:
+        rows = (await session.execute(stmt)).all()
+        if not rows or not bool(rows[0].role_active):
             return False, frozenset()
 
         active_codes = frozenset(
-            perm.kode.strip().lower()
-            for perm in role.permissions
-            if perm.is_active and perm.kode
+            row.perm_kode.strip().lower()
+            for row in rows
+            if row.perm_kode and bool(row.perm_active)
         )
         return True, active_codes

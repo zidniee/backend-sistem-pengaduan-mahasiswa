@@ -1,46 +1,45 @@
 from typing import Iterable
 
-from fastapi import Request, status
+from fastapi import status
 from fastapi.responses import JSONResponse
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
-from starlette.responses import Response
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.core.config import settings
 
 
-class MaintenanceModeMiddleware(BaseHTTPMiddleware):
+class MaintenanceModeMiddleware:
     """Short-circuit non-health API requests with HTTP 503 when maintenance mode is active."""
 
     def __init__(
         self,
-        app,
+        app: ASGIApp,
         exempt_paths: Iterable[str] | None = None,
     ) -> None:
-        super().__init__(app)
+        self.app = app
         self.exempt_paths = set(
             exempt_paths
             if exempt_paths is not None
             else ("/health", f"{settings.API_V1_STR}/health")
         )
 
-    async def dispatch(
-        self,
-        request: Request,
-        call_next: RequestResponseEndpoint,
-    ) -> Response:
-        if not settings.MAINTENANCE_MODE:
-            return await call_next(request)
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not settings.MAINTENANCE_MODE:
+            await self.app(scope, receive, send)
+            return
 
+        method = scope.get("method", "GET")
+        path = scope.get("path", "")
         # Preserve CORS preflight and system health/readiness probes during maintenance.
-        if request.method == "OPTIONS" or request.url.path in self.exempt_paths:
-            return await call_next(request)
+        if method == "OPTIONS" or path in self.exempt_paths:
+            await self.app(scope, receive, send)
+            return
 
         retry_after = str(max(1, int(settings.MAINTENANCE_RETRY_AFTER_SECONDS)))
         message = (
             settings.MAINTENANCE_MESSAGE.strip()
             or "Layanan sedang dalam pemeliharaan berkala. Silakan coba kembali beberapa saat lagi."
         )
-        return JSONResponse(
+        response = JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content={
                 "error": message,
@@ -52,3 +51,4 @@ class MaintenanceModeMiddleware(BaseHTTPMiddleware):
                 "Cache-Control": "no-store",
             },
         )
+        await response(scope, receive, send)

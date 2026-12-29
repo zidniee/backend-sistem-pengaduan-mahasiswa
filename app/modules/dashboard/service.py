@@ -1,7 +1,7 @@
 """Business service orchestrating Dashboard Summary & Team aggregations."""
 
 from datetime import date, datetime, timezone
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -83,32 +83,34 @@ class DashboardService:
         return months
 
     @staticmethod
+    def _enum_val(val: Any) -> Optional[str]:
+        if val is None:
+            return None
+        return val.value if hasattr(val, "value") else str(val)
+
+    @classmethod
     def _serialize_recent_activities(
-        rows: List[RiwayatStatus],
+        cls,
+        rows: List[Dict[str, Any]],
     ) -> List[DashboardRecentActivityItem]:
         items: List[DashboardRecentActivityItem] = []
         for r in rows:
-            if r.aspirasi is None:
-                continue
-            aktor_nama = r.pengguna.nama if r.pengguna is not None else "Sistem"
-            aktor_role = (
-                (r.pengguna.peran.value if hasattr(r.pengguna.peran, "value") else str(r.pengguna.peran))
-                if r.pengguna is not None
-                else "system"
-            )
+            st_val = cls._enum_val(r["status"]) or ""
+            aktor_nama = r["aktor_nama"] or "Sistem"
+            aktor_role = cls._enum_val(r["aktor_role"]) or "system"
             items.append(
                 DashboardRecentActivityItem(
-                    id=int(r.id),
-                    aspirasi_id=int(r.aspirasi_id),
-                    kode_pelacakan=r.aspirasi.kode_pelacakan,
-                    nomor_kasus=r.aspirasi.nomor_kasus,
-                    status=r.status.value,
-                    status_verifikasi=r.status_verifikasi,
-                    aksi_label=r.aksi_label or r.status.value,
+                    id=int(r["id"]),
+                    aspirasi_id=int(r["aspirasi_id"]),
+                    kode_pelacakan=str(r["kode_pelacakan"]),
+                    nomor_kasus=r["nomor_kasus"],
+                    status=st_val,
+                    status_verifikasi=r["status_verifikasi"],
+                    aksi_label=r["aksi_label"] or st_val,
                     aktor_nama=aktor_nama,
                     aktor_role=aktor_role,
-                    tampil_publik=bool(r.tampil_publik),
-                    created_at=r.created_at,
+                    tampil_publik=bool(r["tampil_publik"]),
+                    created_at=r["created_at"],
                 )
             )
         return items
@@ -126,6 +128,7 @@ class DashboardService:
         urgensi: Optional[str] = None,
         unit_tujuan: Optional[str] = None,
         status: Optional[str] = None,
+        view: Literal["full", "counts"] = "full",
     ) -> DashboardSummaryResponse:
         now_utc = datetime.now(timezone.utc)
         period_key, period_start, period_end = cls._resolve_time_bounds(
@@ -161,6 +164,142 @@ class DashboardService:
             unit_tujuan=parsed_unit_spec,
             status=parsed_status,
         )
+
+        menunggu = int(core["menunggu_verifikasi"])
+        butuh_info = int(core["butuh_info"])
+        diterima_non_kasus = int(core["diterima_non_kasus"])
+        ditolak = int(core["ditolak"])
+        total_kasus = int(core["total_kasus"])
+        kasus_selesai = int(core["kasus_selesai"])
+        escalated_cnt = int(core["escalated_cases_count"])
+
+        fast_resp = (
+            round(float(core["fast_response_hours"]), 2)
+            if core["fast_response_hours"] is not None
+            else None
+        )
+        avg_res_days = (
+            round(float(core["avg_resolution_days"]), 2)
+            if core["avg_resolution_days"] is not None
+            else None
+        )
+        res_rate = round((kasus_selesai / total_kasus) * 100.0, 2) if total_kasus > 0 else 0.0
+        esc_rate = round((escalated_cnt / total_kasus) * 100.0, 2) if total_kasus > 0 else 0.0
+
+        urg_map: Dict[str, tuple[int, int]] = {
+            u.value: (
+                int(core.get(f"urg_{u.name.lower()}_asp", 0) or 0),
+                int(core.get(f"urg_{u.name.lower()}_kasus", 0) or 0),
+            )
+            for u in UrgensiAspirasi
+        }
+
+        if view == "counts":
+            return DashboardSummaryResponse(
+                period_key=period_key,
+                range_months=range_months,
+                filters=DashboardFilterContext(
+                    period=period_key,
+                    date_from=date_from.isoformat() if date_from is not None else None,
+                    date_to=date_to.isoformat() if date_to is not None else None,
+                    kategori_id=kategori_id,
+                    urgensi=parsed_urgensi.value if parsed_urgensi is not None else None,
+                    unit_tujuan=parsed_unit,
+                    status=parsed_status.value if parsed_status is not None else None,
+                ),
+                ringkasan_aspirasi=AspirationSummaryCounts(
+                    total_aspirasi=int(core["total_aspirasi"]),
+                    aspirasi_masuk_periode=int(core["aspirasi_masuk_periode"]),
+                    aspirasi_menunggu_verifikasi=menunggu,
+                    aspirasi_butuh_info=butuh_info,
+                    aspirasi_dalam_verifikasi=menunggu + butuh_info,
+                    aspirasi_diterima_non_kasus=diterima_non_kasus,
+                    aspirasi_diterima_total=diterima_non_kasus + total_kasus,
+                    aspirasi_ditolak=ditolak,
+                ),
+                ringkasan_kasus=CaseSummaryCounts(
+                    total_kasus=total_kasus,
+                    kasus_aktif=int(core["kasus_aktif"]),
+                    kasus_ditinjau=int(core["kasus_ditinjau"]),
+                    kasus_ditindaklanjuti=int(core["kasus_ditindaklanjuti"]),
+                    kasus_menunggu_tanggapan=int(core["kasus_menunggu_tanggapan"]),
+                    kasus_selesai=kasus_selesai,
+                    kasus_terlambat=int(core["kasus_terlambat"]),
+                    kasus_terlambat_aktif=int(core["kasus_terlambat_aktif"]),
+                ),
+                kpi=DashboardKpiMetrics(
+                    fast_response_hours=fast_resp,
+                    resolution_rate_percent=res_rate,
+                    avg_resolution_days=avg_res_days,
+                    escalation_rate_percent=esc_rate,
+                    escalated_cases_count=escalated_cnt,
+                ),
+                kepuasan_mahasiswa=StudentSatisfactionSummary(
+                    available=False,
+                    avg_score=None,
+                    respondent_count=0,
+                ),
+                alur_status=[
+                    StatusPipelineStageItem(
+                        stage_key="menunggu_verifikasi",
+                        label="Menunggu Verifikasi & Info",
+                        jumlah=menunggu + butuh_info,
+                    ),
+                    StatusPipelineStageItem(
+                        stage_key="diterima_non_kasus",
+                        label="Diterima (Non-Kasus)",
+                        jumlah=diterima_non_kasus,
+                    ),
+                    StatusPipelineStageItem(
+                        stage_key="ditinjau",
+                        label="Kasus Ditinjau",
+                        jumlah=int(core["kasus_ditinjau"]),
+                    ),
+                    StatusPipelineStageItem(
+                        stage_key="penanganan_aktif",
+                        label="Ditindaklanjuti & Menunggu Unit",
+                        jumlah=int(core["kasus_ditindaklanjuti"])
+                        + int(core["kasus_menunggu_tanggapan"]),
+                    ),
+                    StatusPipelineStageItem(
+                        stage_key="selesai",
+                        label="Selesai / Ditutup",
+                        jumlah=kasus_selesai,
+                    ),
+                ],
+                distribusi_kategori=[],
+                distribusi_urgensi=[
+                    UrgencyDistributionItem(
+                        urgensi=u.value,
+                        jumlah_aspirasi=urg_map.get(u.value, (0, 0))[0],
+                        jumlah_kasus=urg_map.get(u.value, (0, 0))[1],
+                    )
+                    for u in UrgensiAspirasi
+                ],
+                distribusi_unit_tujuan=[],
+                tren_bulanan=[],
+                rekap_ml=MlSummaryCounts(
+                    total_prediksi=0,
+                    berhasil=0,
+                    gagal=0,
+                    pending_validasi=0,
+                    approved=0,
+                    corrected=0,
+                ),
+                ml_readiness=ClassificationService.build_model_readiness(default_model_registry),
+                distribusi_prediksi_ml=MlPredictionDistributions(
+                    kategori=[],
+                    urgensi=[],
+                    unit_tujuan=[],
+                ),
+                prediksi_ml_terbaru=[],
+                validasi_ml_terbaru=[],
+                top_kasus_perhatian=[],
+                aktivitas_terbaru=[],
+                agenda_mendatang=[],
+                generated_at=now_utc,
+            )
+
         survey_count, survey_avg = await DashboardRepository.get_survey_aggregate(
             session,
             period_start=period_start,
@@ -192,7 +331,7 @@ class DashboardService:
             unit_tujuan=parsed_unit_spec,
             status=parsed_status,
         )
-        ml_counts = await DashboardRepository.get_ml_summary(
+        raw_ml_counts = await DashboardRepository.get_ml_summary(
             session,
             period_start=period_start,
             period_end=period_end,
@@ -201,6 +340,14 @@ class DashboardService:
             unit_tujuan=parsed_unit_spec,
             status=parsed_status,
         )
+        ml_counts = {
+            "total_prediksi": raw_ml_counts["total_prediksi"],
+            "berhasil": raw_ml_counts["berhasil"],
+            "gagal": raw_ml_counts["gagal"],
+            "pending_validasi": raw_ml_counts["pending_validasi"],
+            "approved": raw_ml_counts["approved"],
+            "corrected": raw_ml_counts["corrected"],
+        }
         ml_dists = await DashboardRepository.get_ml_distributions(
             session,
             period_start=period_start,
@@ -252,148 +399,79 @@ class DashboardService:
             limit=5,
         )
 
-        menunggu = int(core["menunggu_verifikasi"])
-        butuh_info = int(core["butuh_info"])
-        diterima_non_kasus = int(core["diterima_non_kasus"])
-        ditolak = int(core["ditolak"])
-        total_kasus = int(core["total_kasus"])
-        kasus_selesai = int(core["kasus_selesai"])
-        escalated_cnt = int(core["escalated_cases_count"])
-
-        fast_resp = (
-            round(float(core["fast_response_hours"]), 2)
-            if core["fast_response_hours"] is not None
-            else None
-        )
-        avg_res_days = (
-            round(float(core["avg_resolution_days"]), 2)
-            if core["avg_resolution_days"] is not None
-            else None
-        )
-        res_rate = round((kasus_selesai / total_kasus) * 100.0, 2) if total_kasus > 0 else 0.0
-        esc_rate = round((escalated_cnt / total_kasus) * 100.0, 2) if total_kasus > 0 else 0.0
-
-        urg_map: Dict[str, tuple[int, int]] = {}
-        for u_row in dists["urgencies"]:
-            u_val = (
-                u_row["urgensi"].value
-                if hasattr(u_row["urgensi"], "value")
-                else str(u_row["urgensi"])
-            )
-            urg_map[u_val] = (int(u_row["jumlah_aspirasi"]), int(u_row["jumlah_kasus"]))
-
         attention_items: List[AttentionCaseItem] = []
         for c_row in attention_rows:
+            raw_sla = c_row["tenggat_sla"]
             sla_naive = (
-                c_row.tenggat_sla.astimezone(timezone.utc)
-                if (c_row.tenggat_sla is not None and c_row.tenggat_sla.tzinfo is not None)
-                else (
-                    c_row.tenggat_sla.replace(tzinfo=timezone.utc)
-                    if c_row.tenggat_sla is not None
-                    else None
-                )
+                raw_sla.astimezone(timezone.utc)
+                if (raw_sla is not None and raw_sla.tzinfo is not None)
+                else (raw_sla.replace(tzinfo=timezone.utc) if raw_sla is not None else None)
             )
             is_overdue = bool(sla_naive is not None and now_utc > sla_naive)
             attention_items.append(
                 AttentionCaseItem(
-                    id=int(c_row.id),
-                    kode_pelacakan=c_row.kode_pelacakan,
-                    nomor_kasus=c_row.nomor_kasus or "",
-                    judul=c_row.judul,
-                    kategori_nama=c_row.kategori.nama if c_row.kategori is not None else None,
-                    unit_tujuan=c_row.unit_tujuan,
-                    urgensi=c_row.urgensi.value,
-                    status=c_row.status.value,
-                    dieskalasi=bool(c_row.dieskalasi),
+                    id=int(c_row["id"]),
+                    kode_pelacakan=str(c_row["kode_pelacakan"]),
+                    nomor_kasus=c_row["nomor_kasus"] or "",
+                    judul=str(c_row["judul"]),
+                    kategori_nama=c_row["kategori_nama"],
+                    unit_tujuan=c_row["unit_tujuan"],
+                    urgensi=cls._enum_val(c_row["urgensi"]) or "",
+                    status=cls._enum_val(c_row["status"]) or "",
+                    dieskalasi=bool(c_row["dieskalasi"]),
                     is_overdue=is_overdue,
-                    tenggat_sla=c_row.tenggat_sla,
-                    penanggung_jawab_nama=(
-                        c_row.penanggung_jawab.nama if c_row.penanggung_jawab is not None else None
-                    ),
-                    created_at=c_row.created_at,
+                    tenggat_sla=raw_sla,
+                    penanggung_jawab_nama=c_row["penanggung_jawab_nama"],
+                    created_at=c_row["created_at"],
                 )
             )
 
-        ml_urg_map: Dict[str, int] = {}
-        for u_row in ml_dists["urgencies"]:
-            u_raw = u_row["urgensi"]
-            u_val = u_raw.value if hasattr(u_raw, "value") else str(u_raw)
-            ml_urg_map[u_val] = int(u_row["jumlah"] or 0)
+        ml_urg_map: Dict[str, int] = {
+            u.value: int(raw_ml_counts.get(f"ml_urg_{u.name.lower()}", 0) or 0)
+            for u in UrgensiAspirasi
+        }
 
-        recent_ml_predictions: List[DashboardMlPredictionPreviewItem] = []
-        for p_row in recent_ml_pred_rows:
-            asp = p_row.aspirasi
-            if asp is None:
-                continue
-            pred_unit_name = (
-                p_row.prediksi_unit_tujuan_ref.nama
-                if p_row.prediksi_unit_tujuan_ref is not None
-                else p_row.prediksi_unit_tujuan
+        recent_ml_predictions: List[DashboardMlPredictionPreviewItem] = [
+            DashboardMlPredictionPreviewItem(
+                id=int(p_row["id"]),
+                aspirasi_id=int(p_row["aspirasi_id"]),
+                kode_pelacakan=str(p_row["kode_pelacakan"]),
+                judul=str(p_row["judul"]),
+                prediksi_kategori_id=p_row["prediksi_kategori_id"],
+                prediksi_kategori_nama=p_row["prediksi_kategori_nama"],
+                prediksi_urgensi=cls._enum_val(p_row["prediksi_urgensi"]),
+                prediksi_unit_tujuan_id=p_row["prediksi_unit_tujuan_id"],
+                prediksi_unit_tujuan=p_row["prediksi_unit_tujuan"],
+                final_kategori_nama=p_row["final_kategori_nama"],
+                final_urgensi=cls._enum_val(p_row["final_urgensi"]),
+                final_unit_tujuan=p_row["final_unit_tujuan"],
+                status_inferensi=cls._enum_val(p_row["status_inferensi"]) or "",
+                status_validasi=cls._enum_val(p_row["status_validasi"]) or "",
+                model_version=str(p_row["model_version"]),
+                pesan_error_ringkas=p_row["pesan_error_ringkas"],
+                created_at=p_row["created_at"],
             )
-            recent_ml_predictions.append(
-                DashboardMlPredictionPreviewItem(
-                    id=int(p_row.id),
-                    aspirasi_id=int(p_row.aspirasi_id),
-                    kode_pelacakan=asp.kode_pelacakan,
-                    judul=asp.judul,
-                    prediksi_kategori_id=p_row.prediksi_kategori_id,
-                    prediksi_kategori_nama=(
-                        p_row.prediksi_kategori.nama
-                        if p_row.prediksi_kategori is not None
-                        else None
-                    ),
-                    prediksi_urgensi=(
-                        p_row.prediksi_urgensi.value
-                        if p_row.prediksi_urgensi is not None
-                        else None
-                    ),
-                    prediksi_unit_tujuan_id=p_row.prediksi_unit_tujuan_id,
-                    prediksi_unit_tujuan=pred_unit_name,
-                    final_kategori_nama=(
-                        asp.kategori.nama if asp.kategori is not None else None
-                    ),
-                    final_urgensi=asp.urgensi.value if asp.urgensi is not None else None,
-                    final_unit_tujuan=asp.unit_tujuan,
-                    status_inferensi=p_row.status_inferensi.value,
-                    status_validasi=p_row.status_validasi.value,
-                    model_version=p_row.model_version,
-                    pesan_error_ringkas=p_row.pesan_error_ringkas,
-                    created_at=p_row.created_at,
-                )
-            )
+            for p_row in recent_ml_pred_rows
+        ]
 
-        recent_ml_validations: List[DashboardMlValidationPreviewItem] = []
-        for v_row in recent_ml_val_rows:
-            asp = v_row.aspirasi
-            if asp is None:
-                continue
-            val_user = v_row.pengguna
-            val_role = (
-                (val_user.peran.value if hasattr(val_user.peran, "value") else str(val_user.peran))
-                if val_user is not None
-                else None
+        recent_ml_validations: List[DashboardMlValidationPreviewItem] = [
+            DashboardMlValidationPreviewItem(
+                id=int(v_row["id"]),
+                aspirasi_id=int(v_row["aspirasi_id"]),
+                prediksi_ml_id=v_row["prediksi_ml_id"],
+                kode_pelacakan=str(v_row["kode_pelacakan"]),
+                judul=str(v_row["judul"]),
+                keputusan=cls._enum_val(v_row["keputusan"]) or "",
+                sumber_mode=cls._enum_val(v_row["sumber_mode"]) or "",
+                final_kategori_nama=v_row["final_kategori_nama"],
+                final_urgensi=cls._enum_val(v_row["final_urgensi"]) or "",
+                final_unit_tujuan=str(v_row["final_unit_tujuan"]),
+                validator_nama=v_row["validator_nama"],
+                validator_role=cls._enum_val(v_row["validator_role"]),
+                created_at=v_row["created_at"],
             )
-            recent_ml_validations.append(
-                DashboardMlValidationPreviewItem(
-                    id=int(v_row.id),
-                    aspirasi_id=int(v_row.aspirasi_id),
-                    prediksi_ml_id=v_row.prediksi_ml_id,
-                    kode_pelacakan=asp.kode_pelacakan,
-                    judul=asp.judul,
-                    keputusan=v_row.keputusan.value,
-                    sumber_mode=v_row.sumber_mode.value,
-                    final_kategori_nama=(
-                        v_row.final_kategori.nama
-                        if v_row.final_kategori is not None
-                        else None
-                    ),
-                    final_urgensi=v_row.final_urgensi.value,
-                    final_unit_tujuan=v_row.final_unit_tujuan,
-                    validator_nama=val_user.nama if val_user is not None else None,
-                    validator_role=val_role,
-                    created_at=v_row.created_at,
-                )
-            )
+            for v_row in recent_ml_val_rows
+        ]
 
         return DashboardSummaryResponse(
             period_key=period_key,
@@ -558,6 +636,7 @@ class DashboardService:
         kategori_id: Optional[int] = None,
         urgensi: Optional[str] = None,
         unit_tujuan: Optional[str] = None,
+        view: Literal["full", "directory"] = "full",
     ) -> DashboardTeamResponse:
         now_utc = datetime.now(timezone.utc)
         period_key, period_start, period_end = cls._resolve_time_bounds(
@@ -578,20 +657,38 @@ class DashboardService:
         parsed_unit = parsed_unit_spec.label if parsed_unit_spec is not None else None
 
         staff_users = await DashboardRepository.get_active_commission_staff(session)
-        agg = await DashboardRepository.get_team_workload_aggregates(
-            session,
-            now_utc=now_utc,
-            period_start=period_start,
-            period_end=period_end,
-            kategori_id=kategori_id,
-            urgensi=parsed_urgensi,
-            unit_tujuan=parsed_unit_spec,
-        )
-        recent_case_activities = await DashboardRepository.get_recent_activities(
-            session,
-            cases_only=True,
-            limit=10,
-        )
+        if view == "directory":
+            dir_counts = await DashboardRepository.get_team_directory_active_counts(
+                session,
+                now_utc=now_utc,
+                kategori_id=kategori_id,
+                urgensi=parsed_urgensi,
+                unit_tujuan=parsed_unit_spec,
+            )
+            agg = {
+                "active_by_pic": dir_counts["active_by_pic"],
+                "perf_by_pic": {},
+                "hist_assign_by_pic": {},
+                "unassigned_active_count": dir_counts["unassigned_active_count"],
+                "progress_by_status": {},
+                "unit_distribution": [],
+            }
+            recent_case_activities: List[Dict[str, Any]] = []
+        else:
+            agg = await DashboardRepository.get_team_workload_aggregates(
+                session,
+                now_utc=now_utc,
+                period_start=period_start,
+                period_end=period_end,
+                kategori_id=kategori_id,
+                urgensi=parsed_urgensi,
+                unit_tujuan=parsed_unit_spec,
+            )
+            recent_case_activities = await DashboardRepository.get_recent_activities(
+                session,
+                cases_only=True,
+                limit=10,
+            )
 
         active_by_pic = agg["active_by_pic"]
         perf_by_pic = agg["perf_by_pic"]

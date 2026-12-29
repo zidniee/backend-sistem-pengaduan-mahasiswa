@@ -2,7 +2,7 @@ from typing import List, Optional
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from app.modules.rbac.models import Permission, Role, RolePermission
 from app.modules.users.models import Pengguna, PeranPengguna
@@ -56,15 +56,15 @@ class UserRepository:
         stmt = (
             select(Pengguna)
             .options(
-                selectinload(Pengguna.profil_pengurus),
-                selectinload(Pengguna.profil_mahasiswa),
+                joinedload(Pengguna.profil_pengurus),
+                joinedload(Pengguna.profil_mahasiswa),
             )
             .where(
                 Pengguna.id == user_id,
                 Pengguna.deleted_at.is_(None),
             )
         )
-        return (await session.execute(stmt)).scalar_one_or_none()
+        return (await session.execute(stmt)).unique().scalar_one_or_none()
 
     @staticmethod
     async def list_users(

@@ -972,6 +972,7 @@ class ReportsRepository:
         *,
         start_utc: Optional[datetime],
         end_utc: Optional[datetime],
+        precomputed_charts: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         asp_conds = cls._aspirasi_conditions(ctx, start_utc=start_utc, end_utc=end_utc)
         rec_conds = cls._recommendation_conditions(ctx, start_utc=start_utc, end_utc=end_utc)
@@ -1001,36 +1002,50 @@ class ReportsRepository:
             or 0
         )
 
-        dom_cat = (
-            await session.execute(
-                select(
-                    func.coalesce(Kategori.nama, "Belum Dikategorikan").label("nama"),
-                    func.count(Aspirasi.id).label("cnt"),
+        if precomputed_charts is not None:
+            cats = precomputed_charts.get("categories") or []
+            units = precomputed_charts.get("target_units") or []
+            dom_cat = (
+                {"nama": cats[0]["label"], "cnt": cats[0]["total"]}
+                if cats
+                else None
+            )
+            dom_unit = (
+                {"unit_nama": units[0]["label"], "cnt": units[0]["total"]}
+                if units
+                else None
+            )
+        else:
+            dom_cat = (
+                await session.execute(
+                    select(
+                        func.coalesce(Kategori.nama, "Belum Dikategorikan").label("nama"),
+                        func.count(Aspirasi.id).label("cnt"),
+                    )
+                    .select_from(Aspirasi)
+                    .outerjoin(Kategori, Aspirasi.kategori_id == Kategori.id)
+                    .where(*asp_conds)
+                    .group_by(Aspirasi.kategori_id, Kategori.nama)
+                    .order_by(func.count(Aspirasi.id).desc(), Kategori.nama.asc())
+                    .limit(1)
                 )
-                .select_from(Aspirasi)
-                .outerjoin(Kategori, Aspirasi.kategori_id == Kategori.id)
-                .where(*asp_conds)
-                .group_by(Aspirasi.kategori_id, Kategori.nama)
-                .order_by(func.count(Aspirasi.id).desc(), Kategori.nama.asc())
-                .limit(1)
-            )
-        ).mappings().first()
+            ).mappings().first()
 
-        unit_label, unit_group_cols = build_target_unit_grouping(
-            Aspirasi.unit_tujuan_id,
-            Aspirasi.unit_tujuan,
-        )
-        dom_unit = (
-            await session.execute(
-                select(unit_label.label("unit_nama"), func.count(Aspirasi.id).label("cnt"))
-                .select_from(Aspirasi)
-                .outerjoin(UnitTujuan, Aspirasi.unit_tujuan_id == UnitTujuan.id)
-                .where(*asp_conds)
-                .group_by(*unit_group_cols)
-                .order_by(func.count(Aspirasi.id).desc(), unit_label.asc())
-                .limit(1)
+            unit_label, unit_group_cols = build_target_unit_grouping(
+                Aspirasi.unit_tujuan_id,
+                Aspirasi.unit_tujuan,
             )
-        ).mappings().first()
+            dom_unit = (
+                await session.execute(
+                    select(unit_label.label("unit_nama"), func.count(Aspirasi.id).label("cnt"))
+                    .select_from(Aspirasi)
+                    .outerjoin(UnitTujuan, Aspirasi.unit_tujuan_id == UnitTujuan.id)
+                    .where(*asp_conds)
+                    .group_by(*unit_group_cols)
+                    .order_by(func.count(Aspirasi.id).desc(), unit_label.asc())
+                    .limit(1)
+                )
+            ).mappings().first()
 
         return {
             "total_isu": int(asp_row["total_isu"] or 0),

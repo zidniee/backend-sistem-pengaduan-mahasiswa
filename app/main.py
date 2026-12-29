@@ -6,8 +6,8 @@ import uuid
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
-from starlette.responses import Response
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
@@ -54,28 +54,42 @@ def _resolve_request_id(raw_header: str | None) -> str:
     return uuid.uuid4().hex
 
 
-class RequestContextLoggingMiddleware(BaseHTTPMiddleware):
-    """Bind X-Request-ID context and emit structured JSON request logs."""
+class RequestContextLoggingMiddleware:
+    """Bind X-Request-ID context and emit structured JSON request logs via pure ASGI."""
 
-    async def dispatch(
-        self,
-        request: Request,
-        call_next: RequestResponseEndpoint,
-    ) -> Response:
-        request_id = _resolve_request_id(request.headers.get("x-request-id"))
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        req_headers = Headers(scope=scope)
+        request_id = _resolve_request_id(req_headers.get("x-request-id"))
         req_token = request_id_ctx.set(request_id)
         usr_token = user_id_ctx.set(None)
         started = time.perf_counter()
+        status_code = 500
+        request = Request(scope)
+
+        async def send_wrapper(message: Message) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = int(message["status"])
+                resp_headers = MutableHeaders(scope=message)
+                resp_headers["X-Request-ID"] = request_id
+            await send(message)
 
         try:
-            response = await call_next(request)
+            await self.app(scope, receive, send_wrapper)
         except Exception:
             latency_ms = round((time.perf_counter() - started) * 1000, 2)
             logger.error(
                 "Unhandled request failure",
                 extra={
-                    "method": request.method,
-                    "path": request.url.path,
+                    "method": scope.get("method", "GET"),
+                    "path": scope.get("path", ""),
                     "status_code": 500,
                     "latency_ms": latency_ms,
                     "client_ip": _resolve_logged_client_ip(request),
@@ -84,36 +98,41 @@ class RequestContextLoggingMiddleware(BaseHTTPMiddleware):
             raise
         else:
             latency_ms = round((time.perf_counter() - started) * 1000, 2)
-            response.headers["X-Request-ID"] = request_id
             logger.info(
                 "Request completed",
                 extra={
-                    "method": request.method,
-                    "path": request.url.path,
-                    "status_code": response.status_code,
+                    "method": scope.get("method", "GET"),
+                    "path": scope.get("path", ""),
+                    "status_code": status_code,
                     "latency_ms": latency_ms,
                     "client_ip": _resolve_logged_client_ip(request),
                 },
             )
-            return response
         finally:
             request_id_ctx.reset(req_token)
             user_id_ctx.reset(usr_token)
 
 
-class SecurityHeadersMiddleware(BaseHTTPMiddleware):
-    """Attach baseline defensive HTTP security headers on every response."""
+class SecurityHeadersMiddleware:
+    """Attach baseline defensive HTTP security headers on every response via pure ASGI."""
 
-    async def dispatch(
-        self,
-        request: Request,
-        call_next: RequestResponseEndpoint,
-    ) -> Response:
-        response = await call_next(request)
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        return response
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_wrapper(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers.setdefault("X-Content-Type-Options", "nosniff")
+                headers.setdefault("X-Frame-Options", "DENY")
+                headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
 
 
 @asynccontextmanager

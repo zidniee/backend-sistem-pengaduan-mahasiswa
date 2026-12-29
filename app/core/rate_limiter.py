@@ -16,8 +16,8 @@ import weakref
 from fastapi import Request, status
 import redis.asyncio as redis_asyncio
 import redis.exceptions as redis_exc
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
-from starlette.responses import Response
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import settings
 from app.core.exceptions import RateLimitExceededException, ServiceUnavailableException
@@ -713,49 +713,52 @@ async def clear_login_rate_limits(request: Request) -> None:
     await active_limiter.clear(acct_key)
 
 
-class RateLimitMiddleware(BaseHTTPMiddleware):
-    """Global API rate-limiting middleware configured via settings."""
+class RateLimitMiddleware:
+    """Global API rate-limiting pure ASGI middleware configured via settings."""
 
     def __init__(
         self,
-        app: Any,
+        app: ASGIApp,
         limiter: Optional[RateLimiter] = None,
         rule_spec: Optional[str] = None,
         exempt_paths: Iterable[str] = ("/health", "/docs", "/redoc", "/openapi.json"),
     ) -> None:
-        super().__init__(app)
+        self.app = app
         self.limiter = limiter or default_rate_limiter
         self.rule_spec = rule_spec
         self.exempt_paths = set(exempt_paths)
 
-    async def dispatch(
-        self,
-        request: Request,
-        call_next: RequestResponseEndpoint,
-    ) -> Response:
-        if not settings.RATE_LIMIT_ENABLED or request.method == "OPTIONS":
-            return await call_next(request)
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not settings.RATE_LIMIT_ENABLED:
+            await self.app(scope, receive, send)
+            return
 
-        if request.url.path in self.exempt_paths:
-            return await call_next(request)
+        method = scope.get("method", "GET")
+        path = scope.get("path", "")
+        if method == "OPTIONS" or path in self.exempt_paths:
+            await self.app(scope, receive, send)
+            return
 
+        request = Request(scope)
         rule = parse_rate_limit(self.rule_spec or settings.RATE_LIMIT)
         client_ip = extract_client_ip(request)
         try:
             decision = await self.limiter.check(f"global:{client_ip}", rule)
         except ServiceUnavailableException as exc:
-            return error_response(
+            resp = error_response(
                 message=exc.message,
                 code=exc.code,
                 status_code=exc.status_code,
                 details=exc.details,
                 headers=exc.headers,
             )
+            await resp(scope, receive, send)
+            return
 
         headers = self.limiter.build_headers(decision)
 
         if not decision.allowed:
-            return error_response(
+            resp = error_response(
                 message="Terlalu banyak permintaan. Silakan coba lagi beberapa saat.",
                 code="RATE_LIMIT_EXCEEDED",
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -766,8 +769,14 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 },
                 headers=headers,
             )
+            await resp(scope, receive, send)
+            return
 
-        response = await call_next(request)
-        for header_name, header_val in headers.items():
-            response.headers[header_name] = header_val
-        return response
+        async def send_wrapper(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                resp_headers = MutableHeaders(scope=message)
+                for header_name, header_val in headers.items():
+                    resp_headers[header_name] = header_val
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)

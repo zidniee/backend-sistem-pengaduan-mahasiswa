@@ -3,7 +3,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, load_only, selectinload
 
 from app.modules.aspirations.models import (
     Aspirasi,
@@ -209,15 +209,41 @@ class WorkflowRepository:
         items_stmt = (
             select(Aspirasi)
             .options(
-                selectinload(Aspirasi.kategori),
-                selectinload(Aspirasi.penanggung_jawab),
+                load_only(
+                    Aspirasi.id,
+                    Aspirasi.kode_pelacakan,
+                    Aspirasi.nomor_kasus,
+                    Aspirasi.judul,
+                    Aspirasi.kategori_id,
+                    Aspirasi.unit_tujuan_id,
+                    Aspirasi.unit_tujuan,
+                    Aspirasi.status_verifikasi,
+                    Aspirasi.status,
+                    Aspirasi.urgensi,
+                    Aspirasi.is_publik,
+                    Aspirasi.dieskalasi,
+                    Aspirasi.mode_identitas,
+                    Aspirasi.nama_pelapor,
+                    Aspirasi.nim_pelapor,
+                    Aspirasi.penanggung_jawab_id,
+                    Aspirasi.tenggat_sla,
+                    Aspirasi.selesai_pada,
+                    Aspirasi.created_at,
+                    Aspirasi.updated_at,
+                ),
+                joinedload(Aspirasi.kategori).load_only(Kategori.id, Kategori.nama),
+                joinedload(Aspirasi.penanggung_jawab).load_only(
+                    Pengguna.id,
+                    Pengguna.nama,
+                    Pengguna.peran,
+                ),
             )
             .where(*conditions)
             .order_by(*cls._build_order_clauses(sort_by, sort_order))
             .offset((page - 1) * limit)
             .limit(limit)
         )
-        items = list((await session.execute(items_stmt)).scalars().all())
+        items = list((await session.execute(items_stmt)).unique().scalars().all())
         return items, total_items
 
     @staticmethod

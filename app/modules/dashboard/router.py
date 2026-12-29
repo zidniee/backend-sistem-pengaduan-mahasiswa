@@ -1,7 +1,7 @@
 """HTTP endpoints for Commission I Dashboard Summary & Team analytics."""
 
 from datetime import date
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
 from fastapi import APIRouter, Depends, Query, status
 
@@ -47,6 +47,7 @@ async def get_dashboard_summary(
     urgensi: Optional[str] = Query(None, max_length=30),
     unit_tujuan: Optional[str] = Query(None, max_length=150),
     status_filter: Optional[str] = Query(None, alias="status", max_length=40),
+    view: Literal["full", "counts"] = Query("full"),
 ) -> DashboardSummaryResponse:
     """Return SQL-aggregated Commission I KPI summary, distributions, trends, and alerts."""
     return await DashboardService.get_summary(
@@ -59,6 +60,7 @@ async def get_dashboard_summary(
         urgensi=urgensi,
         unit_tujuan=unit_tujuan,
         status=status_filter,
+        view=view,
     )
 
 
@@ -78,6 +80,7 @@ async def get_dashboard_team(
     kategori_id: Optional[int] = Query(None, ge=1),
     urgensi: Optional[str] = Query(None, max_length=30),
     unit_tujuan: Optional[str] = Query(None, max_length=150),
+    view: Literal["full", "directory"] = Query("full"),
 ) -> DashboardTeamResponse:
     """Return Commission I active team workload, capacity utilization, and case progression."""
     return await DashboardService.get_team_overview(
@@ -88,4 +91,5 @@ async def get_dashboard_team(
         kategori_id=kategori_id,
         urgensi=urgensi,
         unit_tujuan=unit_tujuan,
+        view=view,
     )

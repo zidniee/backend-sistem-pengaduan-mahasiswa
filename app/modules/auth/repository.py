@@ -4,8 +4,10 @@ from typing import Optional, Sequence, Tuple
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from app.modules.auth.models import RiwayatRefreshToken, SesiPengguna
+from app.modules.users.models import Pengguna
 
 
 def hash_refresh_token(raw_token: str) -> str:
@@ -63,6 +65,29 @@ class SessionRepository:
     ) -> Optional[SesiPengguna]:
         stmt = select(SesiPengguna).where(SesiPengguna.session_id == session_id)
         return (await session.execute(stmt)).scalar_one_or_none()
+
+    @staticmethod
+    async def get_session_and_user_by_session_id(
+        session: AsyncSession,
+        session_id: str,
+        *,
+        with_staff_profile: bool = False,
+        with_student_profile: bool = False,
+    ) -> Optional[Tuple[SesiPengguna, Pengguna]]:
+        """Fetch session and non-deleted Pengguna row in a single JOIN round-trip."""
+        stmt = (
+            select(SesiPengguna, Pengguna)
+            .join(Pengguna, SesiPengguna.pengguna_id == Pengguna.id)
+            .where(SesiPengguna.session_id == session_id)
+        )
+        if with_staff_profile:
+            stmt = stmt.options(joinedload(Pengguna.profil_pengurus))
+        if with_student_profile:
+            stmt = stmt.options(joinedload(Pengguna.profil_mahasiswa))
+        row = (await session.execute(stmt)).unique().first()
+        if row is None:
+            return None
+        return row[0], row[1]
 
     @staticmethod
     async def get_by_refresh_token_hash(

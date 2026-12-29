@@ -37,6 +37,7 @@ logger = get_logger(__name__)
 
 # Precomputed once at import to normalize verification timing for unknown identifiers
 _DUMMY_ARGON2_HASH: str = hash_password("dpm-ums-anti-enumeration-timing-guard")
+_DEFAULT_GET_USER_WITH_PROFILE = UserRepository.get_by_id_with_profile
 
 
 @dataclass(frozen=True)
@@ -196,6 +197,9 @@ class AuthService:
         cls,
         session: AsyncSession,
         raw_access_token: Optional[str],
+        *,
+        with_staff_profile: bool = False,
+        with_student_profile: bool = False,
     ) -> Pengguna:
         """Validate cookie JWT, confirm unrevoked DB session, and return active DB Pengguna."""
         if not raw_access_token or not raw_access_token.strip():
@@ -221,25 +225,56 @@ class AuthService:
                 code="INVALID_TOKEN",
             ) from exc
 
-        sesi = await SessionRepository.get_by_session_id(session, session_id)
         now_utc = datetime.now(timezone.utc)
-        if (
-            sesi is None
-            or sesi.pengguna_id != user_id
-            or sesi.revoked_at is not None
-            or ensure_utc_datetime(sesi.expires_at) <= now_utc
-        ):
-            raise UnauthorizedException(
-                message="Sesi telah berakhir atau dicabut. Silakan login kembali.",
-                code="SESSION_REVOKED",
-            )
+        use_fast_join = (
+            UserRepository.get_by_id_with_profile is _DEFAULT_GET_USER_WITH_PROFILE
+        )
 
-        user = await UserRepository.get_by_id_with_profile(session, user_id)
-        if user is None:
-            raise UnauthorizedException(
-                message="Pengguna tidak ditemukan atau sesi tidak valid.",
-                code="UNAUTHENTICATED",
+        if use_fast_join:
+            pair = await SessionRepository.get_session_and_user_by_session_id(
+                session,
+                session_id,
+                with_staff_profile=with_staff_profile,
+                with_student_profile=with_student_profile,
             )
+            if pair is None:
+                raise UnauthorizedException(
+                    message="Sesi telah berakhir atau dicabut. Silakan login kembali.",
+                    code="SESSION_REVOKED",
+                )
+            sesi, user = pair
+            if (
+                sesi.pengguna_id != user_id
+                or sesi.revoked_at is not None
+                or ensure_utc_datetime(sesi.expires_at) <= now_utc
+            ):
+                raise UnauthorizedException(
+                    message="Sesi telah berakhir atau dicabut. Silakan login kembali.",
+                    code="SESSION_REVOKED",
+                )
+            if user.deleted_at is not None:
+                raise UnauthorizedException(
+                    message="Pengguna tidak ditemukan atau sesi tidak valid.",
+                    code="UNAUTHENTICATED",
+                )
+        else:
+            sesi = await SessionRepository.get_by_session_id(session, session_id)
+            if (
+                sesi is None
+                or sesi.pengguna_id != user_id
+                or sesi.revoked_at is not None
+                or ensure_utc_datetime(sesi.expires_at) <= now_utc
+            ):
+                raise UnauthorizedException(
+                    message="Sesi telah berakhir atau dicabut. Silakan login kembali.",
+                    code="SESSION_REVOKED",
+                )
+            user = await UserRepository.get_by_id_with_profile(session, user_id)
+            if user is None:
+                raise UnauthorizedException(
+                    message="Pengguna tidak ditemukan atau sesi tidak valid.",
+                    code="UNAUTHENTICATED",
+                )
 
         if not user.status_aktif:
             raise ForbiddenException(
@@ -256,7 +291,11 @@ class AuthService:
         raw_access_token: Optional[str],
     ) -> AuthUserResponse:
         """Validate cookie session and return serialized sanitized user summary."""
-        user = await cls.authenticate_access_session(session, raw_access_token)
+        user = await cls.authenticate_access_session(
+            session,
+            raw_access_token,
+            with_staff_profile=True,
+        )
         permissions = await cls.resolve_user_permissions(session, user)
         return cls.serialize_user(user, permissions=permissions)
 
